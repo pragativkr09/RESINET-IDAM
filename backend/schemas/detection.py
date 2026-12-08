@@ -15,6 +15,7 @@ class SampleAnalysisRequest(BaseModel):
 
 class FlowPredictionItem(BaseModel):
     flow_id: str
+    row_number: Optional[int] = None
     domain: str
     dataset_source: str
     detection_category: str
@@ -27,11 +28,23 @@ class FlowPredictionItem(BaseModel):
     threat_severity: str
     model_used: str
     notes: Optional[str] = None
+    methods_agree: Optional[bool] = None
+    supervised_prediction: Optional[str] = None
+    anomaly_detector_flagged: Optional[bool] = None
+    explanation: Optional[str] = None
+    recommended_action: Optional[str] = None
+    top_contributing_features: List[Dict[str, Any]] = Field(default_factory=list)
+    record_features: Optional[Dict[str, Any]] = None
 
 
 class DetectionBatchResponse(BaseModel):
     domain: str
     dataset_source: str
+    filename: Optional[str] = None
+    rows_in_file: Optional[int] = None
+    model_used: Optional[str] = None
+    detection_method: Optional[str] = None
+    processing_status: str = "COMPLETED"
     total_flows: int
     benign_count: int
     known_attack_count: int
@@ -40,6 +53,9 @@ class DetectionBatchResponse(BaseModel):
     severity_breakdown: Dict[str, int]
     class_breakdown: Dict[str, int]
     scientific_disclaimer: str
+    dataset_profile: Optional[Dict[str, Any]] = None
+    batch_explanation: Optional[Dict[str, Any]] = None
+    recommended_actions: List[str] = Field(default_factory=list)
     results: List[FlowPredictionItem]
 
 

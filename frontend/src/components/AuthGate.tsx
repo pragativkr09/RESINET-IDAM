@@ -44,28 +44,28 @@ export default function AuthGate({ onLoginSuccess }: AuthGateProps) {
   };
 
   return (
-    <div className="min-h-screen bg-[#14231D] flex items-center justify-center px-4 py-12">
-      <div className="w-full max-w-md rounded-2xl border border-[#2F4A3C] bg-[#22372D] p-7 sm:p-8 shadow-panel">
+    <div className="min-h-screen bg-[#F5F7FA] flex items-center justify-center px-4 py-12">
+      <div className="w-full max-w-md rounded-2xl border border-[#DCE4ED] bg-[#FFFFFF] p-7 sm:p-8 shadow-panel">
         {/* Brand Header */}
         <div className="flex items-center gap-3">
-          <div className="h-10 w-10 rounded-xl bg-[#2A4034] border border-[#D9A441]/40 flex items-center justify-center text-[#D9A441]">
+          <div className="h-11 w-11 rounded-xl bg-[#142B4A] flex items-center justify-center text-[#FFFFFF]">
             <ShieldCheck className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-xl font-semibold tracking-tight text-[#E8E8D8]">
+            <h1 className="text-xl font-semibold tracking-tight text-[#142B4A]">
               ResiNet-IDAM
             </h1>
-            <p className="text-xs text-[#A9B5A8]">IT-OT Security Management</p>
+            <p className="text-xs text-[#64748B]">IT-OT Security Management Platform</p>
           </div>
         </div>
 
-        <p className="mt-4 text-sm text-[#A9B5A8] leading-relaxed">
-          Sign in to monitor infrastructure protection, review threats, verify access, and manage accounts.
+        <p className="mt-4 text-sm text-[#64748B] leading-relaxed">
+          Sign in to monitor IT-OT protection, review adaptive monitoring, verify Zero-Trust principles, and manage user access.
         </p>
 
         {/* IT Login / OT Login Selector on the Same Page */}
         <div className="mt-6">
-          <span className="block text-xs font-medium text-[#A9B5A8] mb-2">
+          <span className="block text-xs font-medium text-[#172B43] mb-2">
             Select Login Portal
           </span>
           <div className="grid grid-cols-2 gap-2.5" role="group" aria-label="Login portal selection">
@@ -78,11 +78,11 @@ export default function AuthGate({ onLoginSuccess }: AuthGateProps) {
               aria-pressed={loginMode === "IT"}
               className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium transition-colors ${
                 loginMode === "IT"
-                  ? "border-[#D9A441] bg-[#D9A441]/15 text-[#E8E8D8]"
-                  : "border-[#2F4A3C] bg-[#1A2C24] text-[#A9B5A8] hover:text-[#E8E8D8]"
+                  ? "border-[#142B4A] bg-[#EAF1F8] text-[#142B4A]"
+                  : "border-[#DCE4ED] bg-[#FFFFFF] text-[#64748B] hover:text-[#172B43] hover:bg-[#F5F7FA]"
               }`}
             >
-              <Monitor className={`h-4 w-4 ${loginMode === "IT" ? "text-[#D9A441]" : "text-[#7D8F82]"}`} />
+              <Monitor className={`h-4 w-4 ${loginMode === "IT" ? "text-[#142B4A]" : "text-[#64748B]"}`} />
               IT Login
             </button>
 
@@ -95,15 +95,15 @@ export default function AuthGate({ onLoginSuccess }: AuthGateProps) {
               aria-pressed={loginMode === "OT"}
               className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium transition-colors ${
                 loginMode === "OT"
-                  ? "border-[#D9A441] bg-[#D9A441]/15 text-[#E8E8D8]"
-                  : "border-[#2F4A3C] bg-[#1A2C24] text-[#A9B5A8] hover:text-[#E8E8D8]"
+                  ? "border-[#142B4A] bg-[#EAF1F8] text-[#142B4A]"
+                  : "border-[#DCE4ED] bg-[#FFFFFF] text-[#64748B] hover:text-[#172B43] hover:bg-[#F5F7FA]"
               }`}
             >
-              <Factory className={`h-4 w-4 ${loginMode === "OT" ? "text-[#D9A441]" : "text-[#7D8F82]"}`} />
+              <Factory className={`h-4 w-4 ${loginMode === "OT" ? "text-[#142B4A]" : "text-[#64748B]"}`} />
               OT Login
             </button>
           </div>
-          <p className="mt-2 text-xs text-[#A9B5A8]">
+          <p className="mt-2 text-xs text-[#64748B]">
             {loginMode === "IT"
               ? "For IT security personnel and administrators."
               : "For industrial OT operators and administrators."}
@@ -113,7 +113,7 @@ export default function AuthGate({ onLoginSuccess }: AuthGateProps) {
         {/* Credentials Form */}
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>
-            <label htmlFor="login-username" className="block text-xs font-medium text-[#E8E8D8] mb-1.5">
+            <label htmlFor="login-username" className="block text-xs font-medium text-[#172B43] mb-1.5">
               Username
             </label>
             <input
@@ -124,12 +124,12 @@ export default function AuthGate({ onLoginSuccess }: AuthGateProps) {
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="Enter your username"
-              className="w-full rounded-lg border border-[#2F4A3C] bg-[#1A2C24] px-3.5 py-2.5 text-sm text-[#E8E8D8] placeholder-[#7D8F82] focus:border-[#D9A441] focus:outline-none"
+              className="w-full rounded-lg border border-[#DCE4ED] bg-[#FFFFFF] px-3.5 py-2.5 text-sm text-[#172B43] placeholder-[#94A3B8] focus:border-[#142B4A] focus:outline-none"
             />
           </div>
 
           <div>
-            <label htmlFor="login-password" className="block text-xs font-medium text-[#E8E8D8] mb-1.5">
+            <label htmlFor="login-password" className="block text-xs font-medium text-[#172B43] mb-1.5">
               Password
             </label>
             <div className="relative">
@@ -141,13 +141,13 @@ export default function AuthGate({ onLoginSuccess }: AuthGateProps) {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter your password"
-                className="w-full rounded-lg border border-[#2F4A3C] bg-[#1A2C24] pl-3.5 pr-10 py-2.5 text-sm text-[#E8E8D8] placeholder-[#7D8F82] focus:border-[#D9A441] focus:outline-none"
+                className="w-full rounded-lg border border-[#DCE4ED] bg-[#FFFFFF] pl-3.5 pr-10 py-2.5 text-sm text-[#172B43] placeholder-[#94A3B8] focus:border-[#142B4A] focus:outline-none"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
                 aria-label={showPassword ? "Hide password" : "Show password"}
-                className="absolute inset-y-0 right-0 flex items-center px-3 text-[#A9B5A8] hover:text-[#E8E8D8]"
+                className="absolute inset-y-0 right-0 flex items-center px-3 text-[#64748B] hover:text-[#172B43]"
               >
                 {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
@@ -157,7 +157,7 @@ export default function AuthGate({ onLoginSuccess }: AuthGateProps) {
           {error && (
             <div
               role="alert"
-              className="rounded-lg border border-[#D87568]/50 bg-[#D87568]/15 px-3.5 py-2.5 text-xs text-[#F09D92]"
+              className="rounded-lg border border-[#D9534F]/40 bg-[#FDF0F0] px-3.5 py-2.5 text-xs text-[#B53935]"
             >
               {error}
             </div>
@@ -166,7 +166,7 @@ export default function AuthGate({ onLoginSuccess }: AuthGateProps) {
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-lg bg-[#D9A441] hover:bg-[#C69234] disabled:opacity-60 text-[#14231D] font-semibold text-sm py-2.5 transition-colors"
+            className="w-full rounded-lg bg-[#142B4A] hover:bg-[#243F60] disabled:opacity-60 text-[#FFFFFF] font-semibold text-sm py-2.5 transition-colors"
           >
             {loading ? "Signing in..." : `Sign In (${loginMode} Login)`}
           </button>

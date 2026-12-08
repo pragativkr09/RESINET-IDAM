@@ -65,7 +65,7 @@ export default function HomePage() {
   const currentNav = NAV_ITEMS.find((n) => n.id === activeSection);
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row bg-[#14231D]">
+    <div className="min-h-screen flex flex-col lg:flex-row bg-[#F5F7FA]">
       <SidebarNav
         activeSection={activeSection}
         onSelectSection={setActiveSection}
@@ -75,15 +75,15 @@ export default function HomePage() {
       />
 
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[#2F4A3C] bg-[#14231D]/95 backdrop-blur px-6 lg:px-8 py-3.5">
-          <div className="text-sm font-medium text-[#E8E8D8]">
+        <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[#DCE4ED] bg-[#FFFFFF] px-6 lg:px-8 py-3.5">
+          <div className="text-sm font-semibold text-[#142B4A]">
             {currentNav?.label}
           </div>
-          <div className="flex items-center gap-2 text-xs text-[#A9B5A8]">
-            <span className="rounded-md border border-[#2F4A3C] bg-[#22372D] px-2.5 py-1 text-[#A9C6AE]">
+          <div className="flex items-center gap-2 text-xs">
+            <span className="rounded-md border border-[#DCE4ED] bg-[#EAF1F8] px-2.5 py-1 font-medium text-[#142B4A]">
               {loginMode === "OT" ? "OT Portal" : "IT Portal"}
             </span>
-            <span className="rounded-md border border-[#2F4A3C] bg-[#22372D] px-2.5 py-1 text-[#E8E8D8]">
+            <span className="rounded-md border border-[#DCE4ED] bg-[#F5F7FA] px-2.5 py-1 font-medium text-[#172B43]">
               {user.role_name === "admin" ? "Administrator" : user.role_name}
             </span>
           </div>
@@ -97,7 +97,7 @@ export default function HomePage() {
             <MonitoringSection token={token} user={user} />
           )}
           {activeSection === "zero-trust" && (
-            <ZeroTrustSection token={token} user={user} />
+            <ZeroTrustSection />
           )}
           {activeSection === "iam" && (
             <IamSection token={token} currentUser={user} />

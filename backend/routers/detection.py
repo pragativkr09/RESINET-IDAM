@@ -42,19 +42,27 @@ def run_detection_analysis(
 @router.post("/upload-csv", response_model=DetectionBatchResponse)
 async def upload_and_analyze_csv(
     file: UploadFile = File(...),
-    dataset_type: str = Form("unsw_nb15"),
+    dataset_type: str = Form("auto"),
     threshold_percentile: str = Form("tau_95"),
     auth_ctx: Dict[str, Any] = Depends(require_permission("ids:analyze")),
 ):
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=400, detail="Please upload a valid .csv file.")
+    if threshold_percentile not in ("tau_90", "tau_95", "tau_99"):
+        raise HTTPException(status_code=400, detail="Invalid threshold percentile; choose tau_90, tau_95, or tau_99.")
     content = await file.read()
+    if not content or not content.strip():
+        raise HTTPException(status_code=400, detail="The uploaded CSV file is empty.")
     if len(content) > 15 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="CSV exceeds 15 MB upload limit.")
     try:
         df = pd.read_csv(io.BytesIO(content))
+    except pd.errors.EmptyDataError:
+        raise HTTPException(status_code=400, detail="The uploaded CSV file contains no readable rows or columns.")
+    except (pd.errors.ParserError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid CSV file format: {exc}")
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Failed to parse CSV: {exc}")
+        raise HTTPException(status_code=400, detail=f"Unable to read CSV file: {exc}")
 
     return analyze_uploaded_csv(
         df_upload=df,
@@ -63,6 +71,8 @@ async def upload_and_analyze_csv(
         user_id=auth_ctx["user"]["user_id"],
         username=auth_ctx["user"]["username"],
         ip_source=auth_ctx["ip_address"],
+        filename=file.filename,
+        file_size_bytes=len(content),
     )
 
 

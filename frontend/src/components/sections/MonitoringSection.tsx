@@ -88,7 +88,7 @@ export default function MonitoringSection({ token, user }: MonitoringSectionProp
       setLatestRun(res);
       setNotice(
         injectDrift
-          ? `Drift simulation completed for ${domain}. Result is marked as a test run.`
+          ? `Drift simulation completed for ${domain}. Result is labelled as a synthetic drift test.`
           : `Behaviour check completed for ${domain} (${res.records_processed} records).`
       );
       await fetchHistory();
@@ -164,7 +164,7 @@ export default function MonitoringSection({ token, user }: MonitoringSectionProp
     if (status === "REJECTED_POISONING" || status === "REJECTED_REGRESSION") {
       return { label: "Blocked Unsafe Update", tone: "critical" as const };
     }
-    if (status === "ROLLED_BACK") return { label: "Baseline Restored", tone: "gold" as const };
+    if (status === "ROLLED_BACK") return { label: "Baseline Restored", tone: "navy" as const };
     if (status === "APPROVED") return { label: "Safely Adapted", tone: "safe" as const };
     return { label: "Standing By", tone: "muted" as const };
   };
@@ -187,7 +187,7 @@ export default function MonitoringSection({ token, user }: MonitoringSectionProp
     return {
       tone: "safe" as const,
       title: "Adaptive Monitoring Active & Healthy",
-      message: "Behavioural baselines are stable and anti-poisoning safeguards are actively protecting model updates.",
+      message: "Behavioural baselines are stable and anti-poisoning safeguards are actively protecting updates.",
     };
   })();
 
@@ -198,17 +198,17 @@ export default function MonitoringSection({ token, user }: MonitoringSectionProp
     <div className="space-y-6">
       <SectionIntro
         title="Adaptive Monitoring"
-        description="Track whether monitoring is active, detect unusual behaviour changes, and ensure model adaptation stays protected against poisoning."
+        description="Track continuous behaviour monitoring, detect shifts or unusual activity, and safeguard adaptive threshold updates."
       />
 
       {error && (
-        <div className="rounded-xl border border-[#D87568]/50 bg-[#D87568]/15 px-4 py-3 text-xs text-[#F09D92]">
+        <div className="rounded-xl border border-[#D9534F]/40 bg-[#FDF0F0] px-4 py-3 text-xs text-[#B53935]">
           {error}
         </div>
       )}
 
       {notice && (
-        <div className="rounded-xl border border-[#D9A441]/40 bg-[#2A4034] px-4 py-3 text-xs text-[#E8E8D8]">
+        <div className="rounded-xl border border-[#142B4A]/25 bg-[#EAF1F8] px-4 py-3 text-xs text-[#172B43]">
           {notice}
         </div>
       )}
@@ -219,51 +219,51 @@ export default function MonitoringSection({ token, user }: MonitoringSectionProp
         message={bannerState.message}
       />
 
-      {/* 3 Clear At-a-Glance Questions */}
+      {/* 3 Status Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <Panel className="p-5">
-          <div className="text-xs font-medium text-[#A9B5A8]">Monitoring Status</div>
+          <div className="text-xs font-medium text-[#64748B]">Monitoring Status</div>
           <div className="mt-2 flex items-center justify-between">
-            <span className="text-lg font-semibold text-[#E8E8D8]">Active</span>
+            <span className="text-lg font-semibold text-[#172B43]">Active</span>
             <StatusBadge label="IT & OT Ready" tone="safe" />
           </div>
-          <p className="mt-2 text-xs text-[#A9B5A8]">
+          <p className="mt-2 text-xs text-[#64748B]">
             {history?.monitoring_runs?.length || 0} monitoring check(s) recorded.
           </p>
         </Panel>
 
         <Panel className="p-5">
-          <div className="text-xs font-medium text-[#A9B5A8]">Behaviour Drift</div>
+          <div className="text-xs font-medium text-[#64748B]">Behaviour Drift</div>
           <div className="mt-2 flex items-center justify-between gap-2">
-            <span className="text-lg font-semibold text-[#E8E8D8]">{drift.label}</span>
+            <span className="text-lg font-semibold text-[#172B43]">{drift.label}</span>
             <StatusBadge
-              label={latestRecordedRun ? `Score ${Number(latestRecordedRun.drift_psi).toFixed(2)}` : "No Runs"}
+              label={latestRecordedRun ? `PSI ${Number(latestRecordedRun.drift_psi).toFixed(2)}` : "No Runs"}
               tone={drift.tone}
             />
           </div>
-          <p className="mt-2 text-xs text-[#A9B5A8]">
+          <p className="mt-2 text-xs text-[#64748B]">
             Unusual anomalies in latest check: {latestRecordedRun?.unknown_anomalies_count ?? 0}.
           </p>
         </Panel>
 
         <Panel className="p-5">
-          <div className="text-xs font-medium text-[#A9B5A8]">Adaptive Learning Guard</div>
+          <div className="text-xs font-medium text-[#64748B]">Adaptive Learning Guard</div>
           <div className="mt-2 flex items-center justify-between gap-2">
-            <span className="text-lg font-semibold text-[#E8E8D8]">{safeguard.label}</span>
+            <span className="text-lg font-semibold text-[#172B43]">{safeguard.label}</span>
             <StatusBadge label="Protected" tone={safeguard.tone} />
           </div>
-          <p className="mt-2 text-xs text-[#A9B5A8]">
-            Contaminated batches are automatically blocked before changing sensitivity.
+          <p className="mt-2 text-xs text-[#64748B]">
+            Contaminated candidate batches are rejected before model adaptation.
           </p>
         </Panel>
       </div>
 
-      {/* Controls: Behaviour Check + Adaptive Update */}
+      {/* Behaviour Check & Adaptation Controls */}
       {(canSimulate || canAdapt) && (
         <Panel>
           <PanelHeader
             title="Monitoring & Adaptation Controls"
-            subtitle="Checks replay stored benchmark streams; simulated drift and poisoning tests are explicitly labelled."
+            subtitle="Streams replay frozen IT and OT partitions; synthetic drift and poisoning tests are explicitly labelled."
             action={
               <div className="flex gap-1.5">
                 {(["IT", "OT"] as const).map((d) => (
@@ -273,8 +273,8 @@ export default function MonitoringSection({ token, user }: MonitoringSectionProp
                     onClick={() => setDomain(d)}
                     className={`rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
                       domain === d
-                        ? "border-[#D9A441] bg-[#D9A441]/15 text-[#E8E8D8]"
-                        : "border-[#2F4A3C] bg-[#1A2C24] text-[#A9B5A8]"
+                        ? "border-[#142B4A] bg-[#142B4A] text-[#FFFFFF]"
+                        : "border-[#DCE4ED] bg-[#FFFFFF] text-[#64748B] hover:text-[#172B43]"
                     }`}
                   >
                     {d === "IT" ? "IT Network" : "OT Industrial"}
@@ -285,17 +285,16 @@ export default function MonitoringSection({ token, user }: MonitoringSectionProp
           />
           <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-5">
             {canSimulate && (
-              <div className="rounded-lg border border-[#2F4A3C] bg-[#1A2C24] p-4 space-y-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-[#E8E8D8]">
-                  <Activity className="h-4 w-4 text-[#A9C6AE]" />
+              <div className="rounded-xl border border-[#DCE4ED] bg-[#F5F7FA] p-4 space-y-3">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[#142B4A]">
+                  <Activity className="h-4 w-4 text-[#243F60]" />
                   Run Behaviour Check ({domain})
                 </div>
-                <label className="flex items-center gap-2 text-xs text-[#A9B5A8]">
+                <label className="flex items-center gap-2 text-xs text-[#64748B]">
                   <input
                     type="checkbox"
                     checked={injectDrift}
                     onChange={(e) => setInjectDrift(e.target.checked)}
-                    className="rounded border-[#2F4A3C]"
                   />
                   Include simulated drift test (test mode only)
                 </label>
@@ -303,7 +302,7 @@ export default function MonitoringSection({ token, user }: MonitoringSectionProp
                   type="button"
                   disabled={loading}
                   onClick={handleRunCheck}
-                  className="inline-flex items-center gap-2 rounded-lg bg-[#D9A441] hover:bg-[#C69234] disabled:opacity-60 px-4 py-2 text-xs font-semibold text-[#14231D] transition-colors"
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#142B4A] hover:bg-[#243F60] disabled:opacity-60 px-4 py-2 text-xs font-semibold text-[#FFFFFF] transition-colors"
                 >
                   <Play className="h-3.5 w-3.5" />
                   {loading ? "Running..." : `Check ${domain} Behaviour`}
@@ -312,17 +311,16 @@ export default function MonitoringSection({ token, user }: MonitoringSectionProp
             )}
 
             {canAdapt && (
-              <div className="rounded-lg border border-[#2F4A3C] bg-[#1A2C24] p-4 space-y-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-[#E8E8D8]">
-                  <ShieldCheck className="h-4 w-4 text-[#D9A441]" />
+              <div className="rounded-xl border border-[#DCE4ED] bg-[#F5F7FA] p-4 space-y-3">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[#142B4A]">
+                  <ShieldCheck className="h-4 w-4 text-[#243F60]" />
                   Adaptive Learning &amp; Protection ({domain})
                 </div>
-                <label className="flex items-center gap-2 text-xs text-[#A9B5A8]">
+                <label className="flex items-center gap-2 text-xs text-[#64748B]">
                   <input
                     type="checkbox"
                     checked={simulatePoison}
                     onChange={(e) => setSimulatePoison(e.target.checked)}
-                    className="rounded border-[#2F4A3C]"
                   />
                   Simulate contaminated batch (verify poisoning protection)
                 </label>
@@ -331,7 +329,7 @@ export default function MonitoringSection({ token, user }: MonitoringSectionProp
                     type="button"
                     disabled={loading}
                     onClick={handleAdaptiveCheck}
-                    className="rounded-lg border border-[#D9A441]/60 bg-[#2A4034] hover:bg-[#334E40] disabled:opacity-60 px-3.5 py-2 text-xs font-semibold text-[#E8E8D8] transition-colors"
+                    className="rounded-lg border border-[#142B4A] bg-[#FFFFFF] hover:bg-[#EAF1F8] disabled:opacity-60 px-3.5 py-2 text-xs font-semibold text-[#142B4A] transition-colors"
                   >
                     Evaluate Adaptation
                   </button>
@@ -339,7 +337,7 @@ export default function MonitoringSection({ token, user }: MonitoringSectionProp
                     type="button"
                     disabled={loading}
                     onClick={handleRestoreBaseline}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#2F4A3C] bg-[#22372D] hover:bg-[#2A4034] disabled:opacity-60 px-3 py-2 text-xs font-medium text-[#A9B5A8] hover:text-[#E8E8D8] transition-colors"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE4ED] bg-[#FFFFFF] hover:bg-[#F5F7FA] disabled:opacity-60 px-3 py-2 text-xs font-medium text-[#64748B] hover:text-[#172B43] transition-colors"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     Restore Baseline
@@ -351,7 +349,7 @@ export default function MonitoringSection({ token, user }: MonitoringSectionProp
         </Panel>
       )}
 
-      {/* Simple Activity Window Strip (Latest Run) */}
+      {/* Window Trend Strip */}
       {latestRun && latestRun.timeline_points.length > 0 && (
         <Panel>
           <PanelHeader
@@ -362,19 +360,19 @@ export default function MonitoringSection({ token, user }: MonitoringSectionProp
             {latestRun.timeline_points.slice(0, 5).map((pt) => {
               const rate = Number(pt.anomaly_rate_pct);
               const barColor =
-                rate >= 25 ? "bg-[#D87568]" : rate >= 10 ? "bg-[#E6A15A]" : "bg-[#6BBF8E]";
+                rate >= 25 ? "bg-[#D9534F]" : rate >= 10 ? "bg-[#D99524]" : "bg-[#24845A]";
               return (
                 <div
                   key={pt.window}
-                  className="rounded-lg border border-[#2F4A3C] bg-[#1A2C24] p-3 space-y-2"
+                  className="rounded-lg border border-[#DCE4ED] bg-[#F5F7FA] p-3 space-y-2"
                 >
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-[#A9B5A8]">{pt.window}</span>
-                    <span className="font-semibold tabular-nums text-[#E8E8D8]">
+                    <span className="text-[#64748B]">{pt.window}</span>
+                    <span className="font-semibold tabular-nums text-[#172B43]">
                       {rate.toFixed(1)}%
                     </span>
                   </div>
-                  <div className="h-2 rounded-full bg-[#22372D] overflow-hidden">
+                  <div className="h-2 rounded-full bg-[#EAF1F8] overflow-hidden">
                     <div
                       className={`h-full rounded-full ${barColor}`}
                       style={{ width: `${Math.min(100, Math.max(8, rate))}%` }}
@@ -387,13 +385,13 @@ export default function MonitoringSection({ token, user }: MonitoringSectionProp
         </Panel>
       )}
 
-      {/* Concise Monitoring & Adaptation History */}
+      {/* Monitoring & Adaptation History */}
       <Panel>
         <PanelHeader
           title="Monitoring & Adaptation History"
           subtitle="Recent behaviour checks and adaptive safeguard decisions."
         />
-        <div className="divide-y divide-[#2F4A3C]">
+        <div className="divide-y divide-[#DCE4ED]">
           {(history?.monitoring_runs || []).slice(0, 6).map((run) => {
             const dInfo = driftStatusInfo(run.drift_status);
             return (
@@ -402,16 +400,16 @@ export default function MonitoringSection({ token, user }: MonitoringSectionProp
                 className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs"
               >
                 <div>
-                  <div className="font-medium text-[#E8E8D8]">
+                  <div className="font-medium text-[#172B43]">
                     {run.domain} Behaviour Check ({run.run_mode === "SIMULATED_STREAM" ? "Stream Replay" : "Uploaded Batch"})
                   </div>
-                  <div className="mt-0.5 text-[#A9B5A8]">
+                  <div className="mt-0.5 text-[#64748B]">
                     {run.records_processed} records · {run.known_attacks_count} threats · {run.unknown_anomalies_count} unusual anomalies
                   </div>
                 </div>
                 <div className="flex items-center gap-2.5">
                   <StatusBadge label={dInfo.label} tone={dInfo.tone} />
-                  <span className="text-[#A9B5A8] tabular-nums">
+                  <span className="text-[#64748B] tabular-nums">
                     {new Date(run.created_at).toLocaleTimeString()}
                   </span>
                 </div>
@@ -424,17 +422,17 @@ export default function MonitoringSection({ token, user }: MonitoringSectionProp
             return (
               <div
                 key={`upd-${upd.update_id}`}
-                className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs bg-[#1A2C24]/50"
+                className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs bg-[#F5F7FA]"
               >
                 <div className="max-w-xl">
-                  <div className="font-medium text-[#E8E8D8]">
+                  <div className="font-medium text-[#172B43]">
                     Adaptive Update Check · {upd.dataset_name}
                   </div>
-                  <div className="mt-0.5 text-[#A9B5A8]">{upd.rationale}</div>
+                  <div className="mt-0.5 text-[#64748B]">{upd.rationale}</div>
                 </div>
                 <div className="flex items-center gap-2.5">
                   <StatusBadge label={sInfo.label} tone={sInfo.tone} />
-                  <span className="text-[#A9B5A8] tabular-nums">
+                  <span className="text-[#64748B] tabular-nums">
                     {new Date(upd.created_at).toLocaleTimeString()}
                   </span>
                 </div>
@@ -443,7 +441,7 @@ export default function MonitoringSection({ token, user }: MonitoringSectionProp
           })}
 
           {!history?.monitoring_runs?.length && !history?.adaptive_updates?.length && (
-            <div className="p-6 text-center text-sm text-[#A9B5A8]">
+            <div className="p-6 text-center text-sm text-[#64748B]">
               No monitoring activity recorded yet.
             </div>
           )}

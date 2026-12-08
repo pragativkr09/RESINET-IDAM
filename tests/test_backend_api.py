@@ -472,3 +472,183 @@ def test_it_ot_login_separation_and_admin_access_management():
         for uid in (it_uid, ot_uid, adm2_uid):
             assert client.patch(f"/api/iam/users/{uid}", headers=admin_headers, json={"is_active": False}).status_code == 200
         assert client.post("/api/auth/logout", headers=admin_headers).status_code == 200
+
+
+@pytest.mark.skipif(not db.check_health().get("connected"), reason="MySQL resinet_db not yet initialized/configured in .env")
+def test_dynamic_csv_upload_all_it_ot_schemas_and_validation():
+    import io
+    import pandas as pd
+    from src.config import TON_IOT_DEVICES
+    from src.data.loaders import UNSWLoader
+    from src.pipelines.train_ot_ton_iot import META_COLS
+
+    admin_user = settings.BOOTSTRAP_ADMIN_USERNAME
+    admin_pass = settings.BOOTSTRAP_ADMIN_PASSWORD
+    if not admin_pass or admin_pass == "CHANGE_ME_INITIAL_ADMIN_PASSWORD":
+        pytest.skip("BOOTSTRAP_ADMIN_PASSWORD not set in .env for live upload test.")
+
+    with TestClient(app) as client:
+        login_res = client.post(
+            "/api/auth/login",
+            json={"username": admin_user, "password": admin_pass, "network_zone": "CORPORATE_IT"},
+        )
+        assert login_res.status_code == 200
+        headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
+        # 1. Repeated UNSW-NB15 uploads produce file-specific results (auto-detected)
+        _, _, df_dec = ml_registry.get_unsw_data()
+        unsw_cols = UNSWLoader.get_feature_columns(df_dec)
+        norm_csv = df_dec[df_dec["label"] == 0][unsw_cols].sample(n=10, random_state=42).to_csv(index=False).encode("utf-8")
+        atk_csv = df_dec[df_dec["label"] == 1][unsw_cols].sample(n=15, random_state=42).to_csv(index=False).encode("utf-8")
+
+        r1 = client.post(
+            "/api/detection/upload-csv",
+            headers=headers,
+            files={"file": ("unsw_normal_slice.csv", io.BytesIO(norm_csv), "text/csv")},
+            data={"dataset_type": "auto", "threshold_percentile": "tau_95"},
+        )
+        assert r1.status_code == 200, r1.text
+        b1 = r1.json()
+        assert b1["filename"] == "unsw_normal_slice.csv"
+        assert b1["domain"] == "IT"
+        assert b1["total_flows"] == 10
+        assert b1["detection_method"] == "HYBRID_DUAL_TRACK"
+        assert b1["benign_count"] >= 7
+        assert b1["dataset_profile"]["file_size_bytes"] == len(norm_csv)
+        assert b1["dataset_profile"]["total_rows_in_file"] == 10
+        assert b1["dataset_profile"]["records_skipped"] == 0
+        xprot_prof = next(f for f in b1["dataset_profile"]["feature_profiles"] if f["name"] == "xProt")
+        assert xprot_prof["kind"] == "categorical" and xprot_prof["mean"] is None
+        assert b1["batch_explanation"]["flagged_count"] == b1["known_attack_count"] + b1["unknown_anomaly_count"]
+        assert b1["results"][0]["row_number"] == 1
+        assert len(b1["results"][0]["top_contributing_features"]) == 5
+        assert len(b1["results"][0]["record_features"]) == len(unsw_cols)
+
+        r2 = client.post(
+            "/api/detection/upload-csv",
+            headers=headers,
+            files={"file": ("unsw_attack_slice.csv", io.BytesIO(atk_csv), "text/csv")},
+            data={"dataset_type": "auto", "threshold_percentile": "tau_95"},
+        )
+        assert r2.status_code == 200, r2.text
+        b2 = r2.json()
+        assert b2["filename"] == "unsw_attack_slice.csv"
+        assert b2["total_flows"] == 15
+        assert b2["known_attack_count"] >= 8
+        assert b2["results"][14]["row_number"] == 15
+        assert b2["results"][0]["explanation"] != b2["results"][1]["explanation"]
+
+        # 2. CIC-IDS2017 CSV with leading header whitespace auto-detects cleanly
+        cic_df = ml_registry.get_cicids_sample_df().iloc[:12].copy()
+        cic_df.columns = [f" {c}" if c == "Destination Port" else c for c in cic_df.columns]
+        cic_bytes = cic_df.to_csv(index=False).encode("utf-8")
+        rcic = client.post(
+            "/api/detection/upload-csv",
+            headers=headers,
+            files={"file": ("cic_whitespace_test.csv", io.BytesIO(cic_bytes), "text/csv")},
+            data={"dataset_type": "auto"},
+        )
+        assert rcic.status_code == 200, rcic.text
+        assert rcic.json()["filename"] == "cic_whitespace_test.csv"
+        assert rcic.json()["total_flows"] == 12
+        assert rcic.json()["domain"] == "IT"
+
+        # 3. OT-ICS CSV auto-detects & runs supervised RandomForest
+        ics_df = ml_registry.get_ot_ics_data()
+        ics_fcols = [c for c in ics_df.columns if c not in ("ip.session_id", "source_file", "global_session_id", "malware")]
+        ics_bytes = ics_df[ics_fcols].iloc[:14].to_csv(index=False).encode("utf-8")
+        rics = client.post(
+            "/api/detection/upload-csv",
+            headers=headers,
+            files={"file": ("ot_ics_probe.csv", io.BytesIO(ics_bytes), "text/csv")},
+            data={"dataset_type": "auto"},
+        )
+        assert rics.status_code == 200, rics.text
+        bics = rics.json()
+        assert bics["domain"] == "OT"
+        assert bics["detection_method"] == "LABELLED_CLASSIFICATION"
+        assert bics["total_flows"] == 14
+
+        # 4. All 7 ToN_IoT devices auto-detect & run unsupervised anomaly scoring without inventing attack labels
+        for idx, dev in enumerate(TON_IOT_DEVICES):
+            dev_df = ml_registry.get_ton_iot_data(dev)
+            dev_cols = [c for c in dev_df.columns if c not in META_COLS]
+            row_n = 7 + idx * 2
+            dev_bytes = dev_df[dev_cols].iloc[:row_n].to_csv(index=False).encode("utf-8")
+            rdev = client.post(
+                "/api/detection/upload-csv",
+                headers=headers,
+                files={"file": (f"ton_{dev}.csv", io.BytesIO(dev_bytes), "text/csv")},
+                data={"dataset_type": "auto"},
+            )
+            assert rdev.status_code == 200, f"{dev} failed: {rdev.text}"
+            bdev = rdev.json()
+            assert bdev["domain"] == "OT"
+            assert bdev["filename"] == f"ton_{dev}.csv"
+            assert bdev["total_flows"] == row_n
+            assert bdev["detection_method"] == "UNSUPERVISED_ANOMALY"
+            assert bdev["known_attack_count"] == 0
+            assert bdev["results"][-1]["row_number"] == row_n
+            assert len(bdev["results"][0]["top_contributing_features"]) >= 2
+
+        # Verify 2,000-row partial processing cap and duplicate/skipped counts cleanly
+        w_df = ml_registry.get_ton_iot_data("weather")[["temperature", "pressure", "humidity"]].iloc[:2050]
+        w_large_csv = w_df.to_csv(index=False).encode("utf-8")
+        rlarge = client.post(
+            "/api/detection/upload-csv",
+            headers=headers,
+            files={"file": ("weather_2050.csv", io.BytesIO(w_large_csv), "text/csv")},
+            data={"dataset_type": "auto"},
+        )
+        assert rlarge.status_code == 200, rlarge.text
+        blarge = rlarge.json()
+        assert blarge["total_flows"] == 2000
+        assert blarge["processing_status"] == "COMPLETED_FIRST_2000_OF_2050_ROWS"
+        assert blarge["dataset_profile"]["total_rows_in_file"] == 2050
+        assert blarge["dataset_profile"]["records_analyzed"] == 2000
+        assert blarge["dataset_profile"]["records_skipped"] == 50
+
+        # 5. Invalid, empty, NaN, Inf, unsupported, and ambiguous CSVs return clean 4xx errors
+        assert client.post(
+            "/api/detection/upload-csv",
+            headers=headers,
+            files={"file": ("empty.csv", io.BytesIO(b""), "text/csv")},
+            data={"dataset_type": "auto"},
+        ).status_code == 400
+
+        assert client.post(
+            "/api/detection/upload-csv",
+            headers=headers,
+            files={"file": ("unsupported.csv", io.BytesIO(b"foo,bar\n1,2\n"), "text/csv")},
+            data={"dataset_type": "auto"},
+        ).status_code == 400
+
+        assert client.post(
+            "/api/detection/upload-csv",
+            headers=headers,
+            files={"file": ("nan_weather.csv", io.BytesIO(b"temperature,pressure,humidity\n22.5,,60.0\n"), "text/csv")},
+            data={"dataset_type": "auto"},
+        ).status_code == 400
+
+        assert client.post(
+            "/api/detection/upload-csv",
+            headers=headers,
+            files={"file": ("bad_text_weather.csv", io.BytesIO(b"temperature,pressure,humidity\n22.5,bad_text,60.0\n"), "text/csv")},
+            data={"dataset_type": "auto"},
+        ).status_code == 400
+
+        assert client.post(
+            "/api/detection/upload-csv",
+            headers=headers,
+            files={"file": ("inf_weather.csv", io.BytesIO(b"temperature,pressure,humidity\n22.5,inf,60.0\n"), "text/csv")},
+            data={"dataset_type": "auto"},
+        ).status_code == 400
+
+        assert client.post(
+            "/api/detection/upload-csv",
+            headers=headers,
+            files={"file": ("ambiguous.csv", io.BytesIO(b"temperature,pressure,humidity,latitude,longitude\n22.5,1.0,60.0,10.0,20.0\n"), "text/csv")},
+            data={"dataset_type": "auto"},
+        ).status_code == 422
+
+        assert client.post("/api/auth/logout", headers=headers).status_code == 200

@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "ResiNet-IDAM | IT-OT Security Management Platform",
+  title: "ResiNet-IDAM | Enterprise IT-OT Security Platform",
   description:
-    "Adaptive Deep Learning and Zero-Trust Security Management for IT-OT Hybrid Infrastructures.",
+    "Adaptive Deep Learning and Zero-Trust Security Platform for IT-OT Hybrid Critical Infrastructures.",
 };
 
 export default function RootLayout({
@@ -13,8 +13,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark">
-      <body className="min-h-screen bg-[#14231D] font-sans text-[#E8E8D8] antialiased selection:bg-[#D9A441]/30 selection:text-[#E8E8D8]">
+    <html lang="en">
+      <body className="min-h-screen bg-[#F5F7FA] font-sans text-[#172B43] antialiased selection:bg-[#142B4A]/15 selection:text-[#142B4A]">
         {children}
       </body>
     </html>

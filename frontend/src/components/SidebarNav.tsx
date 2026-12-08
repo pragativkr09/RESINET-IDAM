@@ -53,18 +53,18 @@ export default function SidebarNav({
   onLogout,
 }: SidebarNavProps) {
   return (
-    <aside className="w-full lg:w-64 shrink-0 bg-[#1A2C24] border-b lg:border-b-0 lg:border-r border-[#2F4A3C] flex flex-col justify-between">
+    <aside className="w-full lg:w-64 shrink-0 bg-[#0D1B2A] text-[#FFFFFF] flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-[#243F60]">
       <div className="p-5">
         {/* Brand */}
-        <div className="flex items-center gap-3 pb-4 border-b border-[#2F4A3C]">
-          <div className="h-9 w-9 rounded-lg bg-[#2A4034] border border-[#D9A441]/40 flex items-center justify-center text-[#D9A441]">
+        <div className="flex items-center gap-3 pb-4 border-b border-[#243F60]">
+          <div className="h-9 w-9 rounded-lg bg-[#142B4A] border border-[#243F60] flex items-center justify-center text-[#FFFFFF]">
             <ShieldCheck className="h-5 w-5" />
           </div>
           <div>
-            <div className="text-sm font-semibold tracking-tight text-[#E8E8D8]">
+            <div className="text-sm font-semibold tracking-tight text-[#FFFFFF]">
               ResiNet-IDAM
             </div>
-            <div className="text-xs text-[#A9B5A8]">Security Platform</div>
+            <div className="text-xs text-[#94A3B8]">Security Platform</div>
           </div>
         </div>
 
@@ -78,15 +78,15 @@ export default function SidebarNav({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectSection(item.id)}
-                className={`w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-lg border text-sm font-medium transition-colors ${
+                className={`w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
                   active
-                    ? "bg-[#2A4034] border-[#D9A441]/50 text-[#E8E8D8]"
-                    : "border-transparent text-[#A9B5A8] hover:text-[#E8E8D8] hover:bg-[#22372D]"
+                    ? "bg-[#243F60] text-[#FFFFFF]"
+                    : "text-[#CBD5E1] hover:text-[#FFFFFF] hover:bg-[#142B4A]"
                 }`}
               >
                 <Icon
                   className={`h-4 w-4 shrink-0 ${
-                    active ? "text-[#D9A441]" : "text-[#7D8F82]"
+                    active ? "text-[#FFFFFF]" : "text-[#94A3B8]"
                   }`}
                 />
                 <span className="truncate">{item.label}</span>
@@ -97,17 +97,17 @@ export default function SidebarNav({
       </div>
 
       {/* Signed-In User & Logout */}
-      <div className="p-5 border-t border-[#2F4A3C] space-y-3">
-        <div className="rounded-lg border border-[#2F4A3C] bg-[#22372D] p-3">
+      <div className="p-5 border-t border-[#243F60] space-y-3">
+        <div className="rounded-lg bg-[#142B4A] border border-[#243F60] p-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-medium text-[#E8E8D8] truncate">
+            <span className="text-sm font-medium text-[#FFFFFF] truncate">
               {user.full_name}
             </span>
-            <span className="rounded px-1.5 py-0.5 text-[11px] font-medium bg-[#2A4034] text-[#D9A441] border border-[#D9A441]/30">
+            <span className="rounded px-1.5 py-0.5 text-[11px] font-medium bg-[#243F60] text-[#EAF1F8]">
               {loginMode}
             </span>
           </div>
-          <div className="mt-0.5 text-xs text-[#A9B5A8] truncate">
+          <div className="mt-0.5 text-xs text-[#94A3B8] truncate">
             {user.username} · {user.role_name === "admin" ? "Administrator" : user.department}
           </div>
         </div>
@@ -115,9 +115,9 @@ export default function SidebarNav({
         <button
           type="button"
           onClick={onLogout}
-          className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-[#2F4A3C] bg-[#22372D] hover:bg-[#2A4034] px-3 py-2 text-xs font-medium text-[#E8E8D8] transition-colors"
+          className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-[#243F60] bg-[#142B4A] hover:bg-[#243F60] px-3 py-2 text-xs font-medium text-[#FFFFFF] transition-colors"
         >
-          <LogOut className="h-3.5 w-3.5 text-[#A9B5A8]" />
+          <LogOut className="h-3.5 w-3.5 text-[#CBD5E1]" />
           Sign Out
         </button>
       </div>

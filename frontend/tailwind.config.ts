@@ -9,20 +9,23 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        forest: {
-          bg: "#14231D",
-          sidebar: "#1A2C24",
-          card: "#22372D",
-          elevated: "#2A4034",
-          border: "#2F4A3C",
-          gold: "#D9A441",
-          sage: "#A9C6AE",
-          safe: "#6BBF8E",
-          warn: "#E6A15A",
-          critical: "#D87568",
-          text: "#E8E8D8",
-          muted: "#A9B5A8",
-          dim: "#7D8F82",
+        navy: {
+          deep: "#0D1B2A",
+          primary: "#142B4A",
+          secondary: "#243F60",
+          tint: "#EAF1F8",
+        },
+        surface: {
+          bg: "#F5F7FA",
+          card: "#FFFFFF",
+          border: "#DCE4ED",
+          ink: "#172B43",
+          muted: "#64748B",
+        },
+        status: {
+          success: "#24845A",
+          warning: "#D99524",
+          critical: "#D9534F",
         },
       },
       fontFamily: {
@@ -30,7 +33,7 @@ const config: Config = {
         mono: ["JetBrains Mono", "Cascadia Code", "Consolas", "ui-monospace", "SFMono-Regular", "monospace"],
       },
       boxShadow: {
-        panel: "0 1px 0 0 rgba(232, 232, 216, 0.04) inset, 0 8px 24px -12px rgba(8, 16, 12, 0.45)",
+        panel: "0 1px 2px 0 rgba(13, 27, 42, 0.05), 0 4px 12px -4px rgba(13, 27, 42, 0.06)",
       },
     },
   },

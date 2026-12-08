@@ -11,7 +11,7 @@ export function Panel({
 }) {
   return (
     <section
-      className={`rounded-xl border border-[#2F4A3C] bg-[#22372D] shadow-panel ${className}`}
+      className={`rounded-xl border border-[#DCE4ED] bg-[#FFFFFF] shadow-panel ${className}`}
     >
       {children}
     </section>
@@ -28,17 +28,17 @@ export function PanelHeader({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#2F4A3C] px-5 py-4">
+    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#DCE4ED] px-5 py-4">
       <div>
-        <h3 className="text-base font-semibold tracking-tight text-[#E8E8D8]">{title}</h3>
-        {subtitle && <p className="mt-0.5 text-xs text-[#A9B5A8]">{subtitle}</p>}
+        <h3 className="text-base font-semibold tracking-tight text-[#172B43]">{title}</h3>
+        {subtitle && <p className="mt-0.5 text-xs text-[#64748B]">{subtitle}</p>}
       </div>
       {action && <div className="shrink-0">{action}</div>}
     </div>
   );
 }
 
-export type SemanticTone = "safe" | "warn" | "critical" | "gold" | "muted";
+export type SemanticTone = "safe" | "warn" | "critical" | "navy" | "muted";
 
 export function StatusBadge({
   label,
@@ -48,11 +48,11 @@ export function StatusBadge({
   tone?: SemanticTone;
 }) {
   const styles: Record<SemanticTone, string> = {
-    safe: "border-[#6BBF8E]/40 bg-[#6BBF8E]/15 text-[#9EE0B8]",
-    warn: "border-[#E6A15A]/40 bg-[#E6A15A]/15 text-[#F2BA7D]",
-    critical: "border-[#D87568]/45 bg-[#D87568]/15 text-[#F09D92]",
-    gold: "border-[#D9A441]/45 bg-[#D9A441]/15 text-[#EAC06B]",
-    muted: "border-[#3B5949] bg-[#2A4034] text-[#A9B5A8]",
+    safe: "border-[#24845A]/30 bg-[#EBF7F1] text-[#1D6B49]",
+    warn: "border-[#D99524]/35 bg-[#FDF6E9] text-[#A36D12]",
+    critical: "border-[#D9534F]/35 bg-[#FDF0F0] text-[#B53935]",
+    navy: "border-[#142B4A]/25 bg-[#EAF1F8] text-[#142B4A]",
+    muted: "border-[#DCE4ED] bg-[#F5F7FA] text-[#64748B]",
   };
   return (
     <span
@@ -75,14 +75,14 @@ export function StatusBanner({
   action?: React.ReactNode;
 }) {
   const styles = {
-    safe: "border-[#6BBF8E]/40 bg-[#1B3328] text-[#E8E8D8]",
-    warn: "border-[#E6A15A]/45 bg-[#2E291F] text-[#E8E8D8]",
-    critical: "border-[#D87568]/50 bg-[#332220] text-[#E8E8D8]",
+    safe: "border-[#24845A]/35 bg-[#EBF7F1] text-[#172B43]",
+    warn: "border-[#D99524]/40 bg-[#FDF6E9] text-[#172B43]",
+    critical: "border-[#D9534F]/40 bg-[#FDF0F0] text-[#172B43]",
   };
   const dot = {
-    safe: "bg-[#6BBF8E]",
-    warn: "bg-[#E6A15A]",
-    critical: "bg-[#D87568]",
+    safe: "bg-[#24845A]",
+    warn: "bg-[#D99524]",
+    critical: "bg-[#D9534F]",
   };
 
   return (
@@ -92,8 +92,8 @@ export function StatusBanner({
       <div className="flex items-start gap-3">
         <span className={`mt-1.5 h-3 w-3 shrink-0 rounded-full ${dot[tone]}`} />
         <div>
-          <div className="text-base font-semibold text-[#E8E8D8]">{title}</div>
-          <p className="mt-0.5 text-sm text-[#A9B5A8]">{message}</p>
+          <div className="text-base font-semibold text-[#172B43]">{title}</div>
+          <p className="mt-0.5 text-sm text-[#475569]">{message}</p>
         </div>
       </div>
       {action && <div className="shrink-0">{action}</div>}
@@ -113,8 +113,8 @@ export function SectionIntro({
   return (
     <div className="flex flex-wrap items-end justify-between gap-4 pb-1">
       <div>
-        <h2 className="text-2xl font-semibold tracking-tight text-[#E8E8D8]">{title}</h2>
-        <p className="mt-1 max-w-2xl text-sm text-[#A9B5A8]">{description}</p>
+        <h2 className="text-2xl font-semibold tracking-tight text-[#142B4A]">{title}</h2>
+        <p className="mt-1 max-w-2xl text-sm text-[#64748B]">{description}</p>
       </div>
       {rightSlot && <div className="shrink-0">{rightSlot}</div>}
     </div>

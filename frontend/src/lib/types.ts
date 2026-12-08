@@ -43,8 +43,59 @@ export interface HealthResponse {
   datasets_available: Record<string, boolean>;
 }
 
+export interface FeatureContribution {
+  feature: string;
+  value: string | number | boolean | null;
+  baseline_reference?: number | null;
+  contribution_pct?: number;
+  deviation_z?: number;
+  metric_label?: string;
+  interpretation: string;
+}
+
+export interface FeatureProfile {
+  name: string;
+  data_type: string;
+  kind: "numeric" | "categorical";
+  missing_count: number;
+  distinct_count: number;
+  min: number | null;
+  max: number | null;
+  mean: number | null;
+  top_values: { value: string; count: number; pct: number }[];
+}
+
+export interface DatasetProfile {
+  filename: string;
+  detected_dataset_type: string;
+  domain: string;
+  file_size_bytes: number | null;
+  total_rows_in_file: number;
+  num_columns: number;
+  records_analyzed: number;
+  records_skipped: number;
+  missing_values_total: number;
+  duplicate_rows: number;
+  processing_status: string;
+  feature_profiles: FeatureProfile[];
+}
+
+export interface BatchExplanation {
+  summary: string;
+  model_used: string;
+  detection_method: string;
+  flagged_count: number;
+  known_attack_count: number;
+  unknown_anomaly_count: number;
+  dual_track_agreement_count: number;
+  dual_track_disagreement_count: number;
+  top_recurring_features: { feature: string; flagged_records: number }[];
+  limitation_note: string;
+}
+
 export interface FlowPredictionItem {
   flow_id: string;
+  row_number?: number | null;
   domain: string;
   dataset_source: string;
   detection_category: "KNOWN_ATTACK" | "UNKNOWN_ANOMALY" | "BENIGN";
@@ -57,11 +108,23 @@ export interface FlowPredictionItem {
   threat_severity: string;
   model_used: string;
   notes: string | null;
+  methods_agree?: boolean | null;
+  supervised_prediction?: string | null;
+  anomaly_detector_flagged?: boolean | null;
+  explanation?: string | null;
+  recommended_action?: string | null;
+  top_contributing_features?: FeatureContribution[];
+  record_features?: Record<string, string | number | boolean | null> | null;
 }
 
 export interface DetectionBatchResponse {
   domain: string;
   dataset_source: string;
+  filename?: string | null;
+  rows_in_file?: number | null;
+  model_used?: string | null;
+  detection_method?: string | null;
+  processing_status?: string;
   total_flows: number;
   benign_count: number;
   known_attack_count: number;
@@ -70,6 +133,9 @@ export interface DetectionBatchResponse {
   severity_breakdown: Record<string, number>;
   class_breakdown: Record<string, number>;
   scientific_disclaimer: string;
+  dataset_profile?: DatasetProfile | null;
+  batch_explanation?: BatchExplanation | null;
+  recommended_actions?: string[];
   results: FlowPredictionItem[];
 }
 

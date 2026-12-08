@@ -129,11 +129,11 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
           description="Manage users, administrators, IT/OT roles, permissions, and account access."
         />
         <Panel className="p-8 text-center">
-          <ShieldAlert className="mx-auto h-8 w-8 text-[#E6A15A]" />
-          <h3 className="mt-3 text-base font-semibold text-[#E8E8D8]">
+          <ShieldAlert className="mx-auto h-8 w-8 text-[#D99524]" />
+          <h3 className="mt-3 text-base font-semibold text-[#142B4A]">
             Administrator Access Required
           </h3>
-          <p className="mt-1 text-sm text-[#A9B5A8] max-w-md mx-auto">
+          <p className="mt-1 text-sm text-[#64748B] max-w-md mx-auto">
             Your current role ({friendlyRole(currentUser.role_name)}) follows least-privilege access and cannot view or modify platform user accounts.
           </p>
         </Panel>
@@ -272,13 +272,13 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
     <div className="space-y-6">
       <SectionIntro
         title="Identity & Access Management"
-        description="Manage IT and OT user accounts, create administrators, assign roles and permissions, and audit access activity."
+        description="Manage IT and OT user accounts, create administrators, assign roles and permissions, and review access activity."
         rightSlot={
           canManageUsers && (
             <button
               type="button"
               onClick={() => setShowAddUser((prev) => !prev)}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#D9A441] hover:bg-[#C69234] px-4 py-2 text-xs font-semibold text-[#14231D] transition-colors"
+              className="inline-flex items-center gap-2 rounded-lg bg-[#142B4A] hover:bg-[#243F60] px-4 py-2 text-xs font-semibold text-[#FFFFFF] transition-colors"
             >
               <UserPlus className="h-4 w-4" />
               {showAddUser ? "Cancel" : "Add User"}
@@ -288,13 +288,13 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
       />
 
       {error && (
-        <div className="rounded-xl border border-[#D87568]/50 bg-[#D87568]/15 px-4 py-3 text-xs text-[#F09D92]">
+        <div className="rounded-xl border border-[#D9534F]/40 bg-[#FDF0F0] px-4 py-3 text-xs text-[#B53935]">
           {error}
         </div>
       )}
 
       {successMsg && (
-        <div className="rounded-xl border border-[#6BBF8E]/40 bg-[#1B3328] px-4 py-3 text-xs text-[#9EE0B8]">
+        <div className="rounded-xl border border-[#24845A]/30 bg-[#EBF7F1] px-4 py-3 text-xs text-[#1D6B49]">
           {successMsg}
         </div>
       )}
@@ -304,12 +304,11 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
         <Panel>
           <PanelHeader
             title="Add User or Administrator"
-            subtitle="Step 1: Choose account type (IT User, OT User, or Administrator). Step 2: Enter details and confirm role permissions."
+            subtitle="Choose the account type (IT User, OT User, or Administrator), enter details, and confirm role permissions."
           />
           <form onSubmit={handleCreateUser} className="p-5 space-y-5">
-            {/* Step 1: Account Type Selection */}
             <div>
-              <label className="block text-xs font-medium text-[#A9B5A8] mb-2">
+              <label className="block text-xs font-medium text-[#172B43] mb-2">
                 Account Type
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -320,21 +319,20 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
                     onClick={() => handleSelectAccountType(opt.id)}
                     className={`rounded-xl border p-3.5 text-left transition-colors ${
                       accountType === opt.id
-                        ? "border-[#D9A441] bg-[#2A4034] text-[#E8E8D8]"
-                        : "border-[#2F4A3C] bg-[#1A2C24] text-[#A9B5A8] hover:text-[#E8E8D8]"
+                        ? "border-[#142B4A] bg-[#EAF1F8] text-[#142B4A]"
+                        : "border-[#DCE4ED] bg-[#FFFFFF] text-[#64748B] hover:text-[#172B43]"
                     }`}
                   >
                     <div className="text-sm font-semibold">{opt.label}</div>
-                    <div className="mt-1 text-xs text-[#A9B5A8]">{opt.hint}</div>
+                    <div className="mt-1 text-xs text-[#64748B]">{opt.hint}</div>
                   </button>
                 ))}
               </div>
             </div>
 
-            {/* Step 2: User Details & Role */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               <div>
-                <label className="block text-xs font-medium text-[#A9B5A8] mb-1.5">
+                <label className="block text-xs font-medium text-[#172B43] mb-1.5">
                   Full Name
                 </label>
                 <input
@@ -343,11 +341,11 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder="e.g. Maya Patel"
-                  className="w-full rounded-lg border border-[#2F4A3C] bg-[#1A2C24] px-3 py-2 text-sm text-[#E8E8D8]"
+                  className="w-full rounded-lg border border-[#DCE4ED] bg-[#FFFFFF] px-3 py-2 text-sm text-[#172B43]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-[#A9B5A8] mb-1.5">
+                <label className="block text-xs font-medium text-[#172B43] mb-1.5">
                   Username
                 </label>
                 <input
@@ -356,11 +354,11 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="e.g. ot_engineer_1"
-                  className="w-full rounded-lg border border-[#2F4A3C] bg-[#1A2C24] px-3 py-2 text-sm text-[#E8E8D8]"
+                  className="w-full rounded-lg border border-[#DCE4ED] bg-[#FFFFFF] px-3 py-2 text-sm text-[#172B43]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-[#A9B5A8] mb-1.5">
+                <label className="block text-xs font-medium text-[#172B43] mb-1.5">
                   Email Address
                 </label>
                 <input
@@ -369,11 +367,11 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="operator@organization.com"
-                  className="w-full rounded-lg border border-[#2F4A3C] bg-[#1A2C24] px-3 py-2 text-sm text-[#E8E8D8]"
+                  className="w-full rounded-lg border border-[#DCE4ED] bg-[#FFFFFF] px-3 py-2 text-sm text-[#172B43]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-[#A9B5A8] mb-1.5">
+                <label className="block text-xs font-medium text-[#172B43] mb-1.5">
                   Initial Password (min 8 chars)
                 </label>
                 <input
@@ -383,18 +381,18 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Set strong password"
-                  className="w-full rounded-lg border border-[#2F4A3C] bg-[#1A2C24] px-3 py-2 text-sm text-[#E8E8D8]"
+                  className="w-full rounded-lg border border-[#DCE4ED] bg-[#FFFFFF] px-3 py-2 text-sm text-[#172B43]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-[#A9B5A8] mb-1.5">
+                <label className="block text-xs font-medium text-[#172B43] mb-1.5">
                   Assigned Role
                 </label>
                 <select
                   value={roleName}
                   onChange={(e) => setRoleName(e.target.value)}
                   disabled={accountType === "ADMINISTRATOR"}
-                  className="w-full rounded-lg border border-[#2F4A3C] bg-[#1A2C24] px-3 py-2 text-sm text-[#E8E8D8] disabled:opacity-70"
+                  className="w-full rounded-lg border border-[#DCE4ED] bg-[#FFFFFF] px-3 py-2 text-sm text-[#172B43] disabled:bg-[#F5F7FA]"
                 >
                   {currentAccountMeta.eligibleRoles.map((r) => (
                     <option key={r} value={r}>
@@ -405,15 +403,12 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
               </div>
             </div>
 
-            {/* Step 3: Role Permissions Preview / Assignment */}
-            <div className="rounded-xl border border-[#2F4A3C] bg-[#1A2C24] p-4 space-y-2.5">
+            <div className="rounded-xl border border-[#DCE4ED] bg-[#F5F7FA] p-4 space-y-2.5">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-[#E8E8D8]">
+                <span className="font-medium text-[#172B43]">
                   Permissions Granted to {friendlyRole(roleName)}
                 </span>
-                <span className="text-[#A9B5A8]">
-                  {selectedPermissions.length} selected
-                </span>
+                <span className="text-[#64748B]">{selectedPermissions.length} selected</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                 {permissions.map((perm) => {
@@ -421,7 +416,7 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
                   return (
                     <label
                       key={perm.permission_id}
-                      className="flex items-center gap-2 text-xs text-[#A9B5A8] cursor-pointer"
+                      className="flex items-center gap-2 text-xs text-[#64748B] cursor-pointer"
                     >
                       <input
                         type="checkbox"
@@ -435,7 +430,7 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
                           )
                         }
                       />
-                      <span className={checked ? "text-[#E8E8D8]" : ""}>
+                      <span className={checked ? "text-[#172B43]" : ""}>
                         {perm.description}
                       </span>
                     </label>
@@ -448,14 +443,14 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
               <button
                 type="button"
                 onClick={() => setShowAddUser(false)}
-                className="rounded-lg border border-[#2F4A3C] bg-[#1A2C24] px-4 py-2 text-xs font-medium text-[#A9B5A8] hover:text-[#E8E8D8]"
+                className="rounded-lg border border-[#DCE4ED] bg-[#FFFFFF] px-4 py-2 text-xs font-medium text-[#64748B] hover:text-[#172B43]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={submitting}
-                className="rounded-lg bg-[#D9A441] hover:bg-[#C69234] disabled:opacity-60 px-5 py-2 text-xs font-semibold text-[#14231D]"
+                className="rounded-lg bg-[#142B4A] hover:bg-[#243F60] disabled:opacity-60 px-5 py-2 text-xs font-semibold text-[#FFFFFF]"
               >
                 {submitting ? "Creating..." : "Create Account"}
               </button>
@@ -464,7 +459,7 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
         </Panel>
       )}
 
-      {/* Simple Sub-Navigation Tabs */}
+      {/* Sub-Navigation Tabs */}
       <div className="flex flex-wrap gap-2">
         {[
           { id: "users" as const, label: `Users & Accounts (${users.length})` },
@@ -477,8 +472,8 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
             onClick={() => setActiveTab(t.id)}
             className={`rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors ${
               activeTab === t.id
-                ? "border-[#D9A441] bg-[#2A4034] text-[#E8E8D8]"
-                : "border-[#2F4A3C] bg-[#22372D] text-[#A9B5A8] hover:text-[#E8E8D8]"
+                ? "border-[#142B4A] bg-[#142B4A] text-[#FFFFFF]"
+                : "border-[#DCE4ED] bg-[#FFFFFF] text-[#64748B] hover:text-[#172B43]"
             }`}
           >
             {t.label}
@@ -495,7 +490,7 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
           />
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-[#2F4A3C] bg-[#1A2C24] text-[#A9B5A8]">
+              <thead className="border-b border-[#DCE4ED] bg-[#F5F7FA] text-[#64748B]">
                 <tr>
                   <th className="py-2.5 px-4 font-medium">User</th>
                   <th className="py-2.5 px-4 font-medium">Access Domain</th>
@@ -505,7 +500,7 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
                   {canManageUsers && <th className="py-2.5 px-4 font-medium text-right">Action</th>}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#2F4A3C]">
+              <tbody className="divide-y divide-[#DCE4ED]">
                 {users.map((u) => {
                   const isSelf = u.user_id === currentUser.user_id;
                   const domainLabel =
@@ -515,10 +510,10 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
                       ? "OT Access"
                       : "IT Access";
                   return (
-                    <tr key={u.user_id} className="hover:bg-[#2A4034]/60">
+                    <tr key={u.user_id} className="hover:bg-[#F5F7FA]">
                       <td className="py-3 px-4">
-                        <div className="font-medium text-[#E8E8D8]">{u.full_name}</div>
-                        <div className="text-[#A9B5A8]">
+                        <div className="font-medium text-[#172B43]">{u.full_name}</div>
+                        <div className="text-[#64748B]">
                           {u.username} · {u.email}
                         </div>
                       </td>
@@ -527,35 +522,35 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
                           label={domainLabel}
                           tone={
                             u.role_name === "admin"
-                              ? "gold"
+                              ? "navy"
                               : domainLabel === "OT Access"
                               ? "warn"
                               : "muted"
                           }
                         />
                       </td>
-                      <td className="py-3 px-4 text-[#E8E8D8]">{friendlyRole(u.role_name)}</td>
+                      <td className="py-3 px-4 text-[#172B43]">{friendlyRole(u.role_name)}</td>
                       <td className="py-3 px-4">
                         <StatusBadge
                           label={u.is_active ? "Active" : "Deactivated"}
                           tone={u.is_active ? "safe" : "critical"}
                         />
                       </td>
-                      <td className="py-3 px-4 text-[#A9B5A8] tabular-nums">
+                      <td className="py-3 px-4 text-[#64748B] tabular-nums">
                         {u.last_login_at ? new Date(u.last_login_at).toLocaleString() : "Never"}
                       </td>
                       {canManageUsers && (
                         <td className="py-3 px-4 text-right">
                           {isSelf ? (
-                            <span className="text-[11px] text-[#7D8F82]">Current Session</span>
+                            <span className="text-[11px] text-[#64748B]">Current Session</span>
                           ) : (
                             <button
                               type="button"
                               onClick={() => handleToggleUserStatus(u)}
                               className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
                                 u.is_active
-                                  ? "border-[#D87568]/50 bg-[#D87568]/15 text-[#F09D92] hover:bg-[#D87568]/25"
-                                  : "border-[#6BBF8E]/40 bg-[#6BBF8E]/15 text-[#9EE0B8] hover:bg-[#6BBF8E]/25"
+                                  ? "border-[#D9534F]/40 bg-[#FDF0F0] text-[#B53935] hover:bg-[#FBE2E2]"
+                                  : "border-[#24845A]/30 bg-[#EBF7F1] text-[#1D6B49] hover:bg-[#DCF0E6]"
                               }`}
                             >
                               {u.is_active ? "Revoke Access" : "Activate"}
@@ -579,15 +574,15 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
             <Panel key={r.role_id} className="p-5 space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h4 className="text-sm font-semibold text-[#E8E8D8]">
+                  <h4 className="text-sm font-semibold text-[#142B4A]">
                     {friendlyRole(r.role_name)}
                   </h4>
-                  <p className="mt-0.5 text-xs text-[#A9B5A8]">{r.description}</p>
+                  <p className="mt-0.5 text-xs text-[#64748B]">{r.description}</p>
                 </div>
-                <StatusBadge label={`${r.permissions.length} perms`} tone="gold" />
+                <StatusBadge label={`${r.permissions.length} perms`} tone="navy" />
               </div>
 
-              <div className="space-y-1.5 pt-2 border-t border-[#2F4A3C]">
+              <div className="space-y-1.5 pt-2 border-t border-[#DCE4ED]">
                 {permissions.map((p) => {
                   const active = r.permissions.includes(p.permission_code);
                   return (
@@ -595,7 +590,7 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
                       key={p.permission_id}
                       className="flex items-center justify-between gap-2 text-xs py-1"
                     >
-                      <span className={active ? "text-[#E8E8D8]" : "text-[#7D8F82]"}>
+                      <span className={active ? "text-[#172B43]" : "text-[#94A3B8]"}>
                         {p.description}
                       </span>
                       <input
@@ -621,17 +616,17 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
               title="Active & Recent Sessions"
               subtitle="Signed-in sessions bound to IT or OT portals."
             />
-            <div className="divide-y divide-[#2F4A3C] max-h-80 overflow-y-auto">
+            <div className="divide-y divide-[#DCE4ED] max-h-80 overflow-y-auto">
               {sessions.slice(0, 12).map((s) => (
                 <div
                   key={s.session_id}
                   className="px-5 py-3 flex items-center justify-between gap-3 text-xs"
                 >
                   <div>
-                    <div className="font-medium text-[#E8E8D8]">
+                    <div className="font-medium text-[#172B43]">
                       {s.username} · {s.network_zone === "OT_CONTROL_NET" ? "OT Login" : "IT Login"}
                     </div>
-                    <div className="text-[#A9B5A8] tabular-nums">
+                    <div className="text-[#64748B] tabular-nums">
                       Issued {new Date(s.issued_at).toLocaleString()}
                     </div>
                   </div>
@@ -644,7 +639,7 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
                       <button
                         type="button"
                         onClick={() => handleRevokeSession(s.session_id)}
-                        className="rounded border border-[#D87568]/50 bg-[#D87568]/15 px-2 py-1 text-[11px] font-medium text-[#F09D92]"
+                        className="rounded border border-[#D9534F]/40 bg-[#FDF0F0] px-2 py-1 text-[11px] font-medium text-[#B53935]"
                       >
                         Revoke
                       </button>
@@ -660,15 +655,15 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
               title="Access & Admin Audit Log"
               subtitle="Recorded sign-ins, account creation, role edits, and revocations."
             />
-            <div className="divide-y divide-[#2F4A3C] max-h-80 overflow-y-auto">
+            <div className="divide-y divide-[#DCE4ED] max-h-80 overflow-y-auto">
               {auditLogs.slice(0, 15).map((a) => (
                 <div
                   key={a.log_id}
                   className="px-5 py-3 flex items-start justify-between gap-3 text-xs"
                 >
                   <div className="min-w-0">
-                    <div className="font-medium text-[#E8E8D8]">{a.user_action}</div>
-                    <div className="mt-0.5 text-[#A9B5A8] truncate">
+                    <div className="font-medium text-[#172B43]">{a.user_action}</div>
+                    <div className="mt-0.5 text-[#64748B] truncate">
                       {a.username} · {new Date(a.timestamp).toLocaleString()}
                     </div>
                   </div>
