@@ -8,6 +8,7 @@ class UserCreateRequest(BaseModel):
     email: str = Field(..., min_length=5, max_length=128, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
     password: str = Field(..., min_length=8, max_length=128)
     full_name: str = Field(..., min_length=2, max_length=128)
+    account_type: Optional[str] = Field(default=None, pattern="^(IT_USER|OT_USER|ADMINISTRATOR)$")
     role_name: str = Field(default="soc_analyst")
     department: str = Field(default="SOC", max_length=64)
     clearance_level: str = Field(default="L1_STANDARD", pattern="^(L1_STANDARD|L2_OPERATOR|L3_ELEVATED|L4_CRITICAL)$")

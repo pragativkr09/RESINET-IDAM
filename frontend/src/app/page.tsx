@@ -2,34 +2,26 @@
 
 import React, { useEffect, useState } from "react";
 import { apiRequest } from "@/lib/api";
-import { HealthResponse, LoginResponse, SectionId, UserProfile } from "@/lib/types";
+import { LoginResponse, SectionId, UserProfile } from "@/lib/types";
 import AuthGate from "@/components/AuthGate";
 import SidebarNav, { NAV_ITEMS } from "@/components/SidebarNav";
 import ProtectionSection from "@/components/sections/ProtectionSection";
 import MonitoringSection from "@/components/sections/MonitoringSection";
 import ZeroTrustSection from "@/components/sections/ZeroTrustSection";
 import IamSection from "@/components/sections/IamSection";
-import AboutSection from "@/components/sections/AboutSection";
 
 export default function HomePage() {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [loginMode, setLoginMode] = useState<"IT" | "OT">("IT");
   const [activeSection, setActiveSection] = useState<SectionId>("protection");
-  const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [publicAboutMode, setPublicAboutMode] = useState(false);
-
-  const loadHealth = async () => {
-    try {
-      const h = await apiRequest<HealthResponse>("/api/system/health");
-      setHealth(h);
-    } catch {
-      // backend unreachable handled cleanly
-    }
-  };
 
   useEffect(() => {
-    loadHealth();
     const savedToken = window.sessionStorage.getItem("resinet_token");
+    const savedMode = window.sessionStorage.getItem("resinet_login_mode");
+    if (savedMode === "IT" || savedMode === "OT") {
+      setLoginMode(savedMode);
+    }
     if (savedToken) {
       apiRequest<UserProfile>("/api/auth/me", {}, savedToken)
         .then((u) => {
@@ -38,15 +30,17 @@ export default function HomePage() {
         })
         .catch(() => {
           window.sessionStorage.removeItem("resinet_token");
+          window.sessionStorage.removeItem("resinet_login_mode");
         });
     }
   }, []);
 
-  const handleLoginSuccess = (resp: LoginResponse) => {
+  const handleLoginSuccess = (resp: LoginResponse, mode: "IT" | "OT") => {
     window.sessionStorage.setItem("resinet_token", resp.access_token);
+    window.sessionStorage.setItem("resinet_login_mode", mode);
     setToken(resp.access_token);
     setUser(resp.user);
-    setPublicAboutMode(false);
+    setLoginMode(mode);
     setActiveSection("protection");
   };
 
@@ -55,94 +49,59 @@ export default function HomePage() {
       try {
         await apiRequest("/api/auth/logout", { method: "POST" }, token);
       } catch {
-        // ignore logout error if token already expired
+        // ignore if already expired
       }
     }
     window.sessionStorage.removeItem("resinet_token");
+    window.sessionStorage.removeItem("resinet_login_mode");
     setToken(null);
     setUser(null);
   };
 
-  if (!token && !publicAboutMode) {
-    return (
-      <AuthGate
-        health={health}
-        onLoginSuccess={handleLoginSuccess}
-        onViewAbout={() => {
-          setPublicAboutMode(true);
-          setActiveSection("about");
-        }}
-      />
-    );
+  if (!token || !user) {
+    return <AuthGate onLoginSuccess={handleLoginSuccess} />;
   }
 
   const currentNav = NAV_ITEMS.find((n) => n.id === activeSection);
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row bg-[#090d16]">
+    <div className="min-h-screen flex flex-col lg:flex-row bg-[#14231D]">
       <SidebarNav
         activeSection={activeSection}
-        onSelectSection={(sec) => {
-          if (!token && sec !== "about") {
-            setPublicAboutMode(false);
-            return;
-          }
-          setActiveSection(sec);
-        }}
+        onSelectSection={setActiveSection}
         user={user}
-        health={health}
+        loginMode={loginMode}
         onLogout={handleLogout}
       />
 
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Enterprise Top Context Bar */}
-        <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 bg-[#090d16]/90 backdrop-blur px-6 lg:px-8 py-3.5">
-          <div className="flex items-center gap-2 text-xs text-slate-400">
-            <span className="font-medium text-slate-300">ResiNet-IDAM</span>
-            <span>/</span>
-            <span className="text-slate-100 font-medium">{currentNav?.label}</span>
+        <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-[#2F4A3C] bg-[#14231D]/95 backdrop-blur px-6 lg:px-8 py-3.5">
+          <div className="text-sm font-medium text-[#E8E8D8]">
+            {currentNav?.label}
           </div>
-
-          <div className="flex items-center gap-3 text-xs">
-            {health && (
-              <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-[#0f1624] px-3 py-1 text-[11px] text-slate-300">
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    health.database.connected ? "bg-teal-400" : "bg-amber-400"
-                  }`}
-                />
-                {health.database.connected ? "MySQL Verified" : "DB Standby"}
-              </span>
-            )}
-            {user && (
-              <span className="rounded-full border border-blue-500/30 bg-blue-500/10 px-3 py-1 font-mono text-[11px] text-blue-300">
-                @{user.username} · Trust {user.trust_baseline}
-              </span>
-            )}
+          <div className="flex items-center gap-2 text-xs text-[#A9B5A8]">
+            <span className="rounded-md border border-[#2F4A3C] bg-[#22372D] px-2.5 py-1 text-[#A9C6AE]">
+              {loginMode === "OT" ? "OT Portal" : "IT Portal"}
+            </span>
+            <span className="rounded-md border border-[#2F4A3C] bg-[#22372D] px-2.5 py-1 text-[#E8E8D8]">
+              {user.role_name === "admin" ? "Administrator" : user.role_name}
+            </span>
           </div>
         </header>
 
-        <main className="flex-1 px-5 py-6 lg:px-8 lg:py-7 max-w-[1440px] w-full mx-auto">
-          {!token && (
-            <div className="mb-6 flex items-center justify-between rounded-xl border border-blue-500/30 bg-blue-500/10 px-4 py-3 text-xs text-blue-200">
-              <span>
-                Sign in to access IT-OT detection, adaptive monitoring, Zero-Trust evaluation, and IAM administration.
-              </span>
-              <button
-                type="button"
-                onClick={() => setPublicAboutMode(false)}
-                className="rounded-lg bg-blue-600 hover:bg-blue-500 text-white px-3.5 py-1.5 font-medium transition-colors"
-              >
-                Sign In
-              </button>
-            </div>
+        <main className="flex-1 px-5 py-6 lg:px-8 lg:py-7 max-w-6xl w-full mx-auto">
+          {activeSection === "protection" && (
+            <ProtectionSection token={token} user={user} />
           )}
-
-          {activeSection === "protection" && token && <ProtectionSection token={token} />}
-          {activeSection === "monitoring" && token && <MonitoringSection token={token} />}
-          {activeSection === "zero-trust" && token && <ZeroTrustSection token={token} />}
-          {activeSection === "iam" && token && <IamSection token={token} />}
-          {activeSection === "about" && <AboutSection />}
+          {activeSection === "monitoring" && (
+            <MonitoringSection token={token} user={user} />
+          )}
+          {activeSection === "zero-trust" && (
+            <ZeroTrustSection token={token} user={user} />
+          )}
+          {activeSection === "iam" && (
+            <IamSection token={token} currentUser={user} />
+          )}
         </main>
       </div>
     </div>

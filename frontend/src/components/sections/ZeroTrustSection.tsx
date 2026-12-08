@@ -1,54 +1,53 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import {
-  CheckCircle2,
-  Lock,
-  ShieldAlert,
-  ShieldCheck,
-  ShieldOff,
-  XCircle,
-} from "lucide-react";
+import { CheckCircle2, Lock, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import {
   AccessDecisionRecord,
   AccessEvaluationResponse,
+  UserProfile,
   ZeroTrustPolicy,
 } from "@/lib/types";
 import {
   Panel,
   PanelHeader,
   SectionIntro,
-  StatCard,
   StatusBadge,
 } from "@/components/ui/Primitives";
 
 interface ZeroTrustSectionProps {
   token: string;
+  user: UserProfile;
 }
 
-const RESOURCE_ACTIONS = [
-  { label: "IT-OT IDS Engine → analyze_traffic", resource: "it_ot_ids_engine", action: "analyze_traffic" },
-  { label: "OT Telemetry Stream → run_monitoring", resource: "ot_telemetry_stream", action: "run_monitoring" },
-  { label: "Adaptive Engine → apply_model_update", resource: "adaptive_monitoring_engine", action: "apply_model_update" },
-  { label: "IAM Directory → manage_users", resource: "iam_directory", action: "manage_users" },
-  { label: "Zero-Trust PDP → modify_policy", resource: "zero_trust_pdp", action: "modify_policy" },
-  { label: "Security Audit Log → read_audit", resource: "security_audit_log", action: "read_audit" },
+const REQUESTED_ACTIONS = [
+  { label: "IT-OT Traffic Inspection", resource: "it_ot_ids_engine", action: "analyze_traffic" },
+  { label: "OT Telemetry Monitoring", resource: "ot_telemetry_stream", action: "run_monitoring" },
+  { label: "Adaptive Model Update", resource: "adaptive_monitoring_engine", action: "apply_model_update" },
+  { label: "User & Account Management", resource: "iam_directory", action: "manage_users" },
+  { label: "Security Policy Administration", resource: "zero_trust_pdp", action: "modify_policy" },
+  { label: "Audit Trail Review", resource: "security_audit_log", action: "read_audit" },
 ];
 
 const ZONES = [
-  { id: "CORPORATE_IT", label: "Corporate IT", weight: "+25 pts", tier: "Trusted" },
-  { id: "OT_CONTROL_NET", label: "OT Control Net", weight: "+25 pts", tier: "Isolated" },
-  { id: "VPN_REMOTE", label: "Remote VPN", weight: "+16 pts", tier: "Conditional" },
-  { id: "UNTRUSTED_EXTERNAL", label: "Untrusted External", weight: "+0 pts", tier: "Blocked" },
+  { id: "CORPORATE_IT", label: "IT Office Network" },
+  { id: "OT_CONTROL_NET", label: "OT Control Network" },
+  { id: "VPN_REMOTE", label: "Remote VPN" },
+  { id: "UNTRUSTED_EXTERNAL", label: "Untrusted / External" },
 ];
 
-export default function ZeroTrustSection({ token }: ZeroTrustSectionProps) {
-  const [selectedPairIdx, setSelectedPairIdx] = useState(0);
+const zoneLabel = (zone: string) =>
+  ZONES.find((z) => z.id === zone)?.label || zone;
+
+export default function ZeroTrustSection({ token, user }: ZeroTrustSectionProps) {
+  const canEvaluate = user.permissions.includes("zero_trust:evaluate");
+  const canManagePolicy = user.permissions.includes("zero_trust:manage_policy");
+
+  const [actionIdx, setActionIdx] = useState(0);
   const [networkZone, setNetworkZone] = useState("CORPORATE_IT");
   const [devicePosture, setDevicePosture] = useState(90);
   const [mfaVerified, setMfaVerified] = useState(true);
-  const [recentAnomalies, setRecentAnomalies] = useState(0);
 
   const [evalResult, setEvalResult] = useState<AccessEvaluationResponse | null>(null);
   const [policies, setPolicies] = useState<ZeroTrustPolicy[]>([]);
@@ -56,28 +55,28 @@ export default function ZeroTrustSection({ token }: ZeroTrustSectionProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadData = async () => {
+  const loadZeroTrustData = async () => {
     try {
       const [pols, decs] = await Promise.all([
         apiRequest<ZeroTrustPolicy[]>("/api/zero-trust/policies", {}, token),
-        apiRequest<AccessDecisionRecord[]>("/api/zero-trust/decisions?limit=40", {}, token),
+        apiRequest<AccessDecisionRecord[]>("/api/zero-trust/decisions?limit=20", {}, token),
       ]);
       setPolicies(pols);
       setDecisions(decs);
-    } catch {
-      // handled on action
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load Zero-Trust records.");
     }
   };
 
   useEffect(() => {
-    loadData();
+    loadZeroTrustData();
   }, [token]);
 
-  const handleEvaluate = async (e: React.FormEvent) => {
+  const handleVerifyAccess = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setLoading(true);
-    const pair = RESOURCE_ACTIONS[selectedPairIdx];
+    const pair = REQUESTED_ACTIONS[actionIdx];
     try {
       const res = await apiRequest<AccessEvaluationResponse>(
         "/api/zero-trust/evaluate",
@@ -89,15 +88,15 @@ export default function ZeroTrustSection({ token }: ZeroTrustSectionProps) {
             network_zone: networkZone,
             device_posture_score: devicePosture,
             mfa_verified: mfaVerified,
-            recent_anomalies_count: recentAnomalies,
+            recent_anomalies_count: 0,
           }),
         },
         token
       );
       setEvalResult(res);
-      await loadData();
+      await loadZeroTrustData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Evaluation failed.");
+      setError(err instanceof Error ? err.message : "Access check failed.");
     } finally {
       setLoading(false);
     }
@@ -114,412 +113,297 @@ export default function ZeroTrustSection({ token }: ZeroTrustSectionProps) {
         },
         token
       );
-      await loadData();
+      await loadZeroTrustData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update policy.");
+      setError(err instanceof Error ? err.message : "Unable to update policy status.");
     }
   };
 
-  const allowCount = decisions.filter((d) => d.decision === "ALLOW").length;
-  const stepUpCount = decisions.filter((d) => d.decision === "STEP_UP_REQUIRED").length;
-  const denyCount = decisions.filter((d) => d.decision === "DENY").length;
-  const enabledPolicies = policies.filter((p) => p.is_enabled).length;
+  const decisionDisplay = (dec: string) => {
+    if (dec === "ALLOW") {
+      return {
+        tone: "safe" as const,
+        headline: "ALLOW — Access Granted",
+        border: "border-[#6BBF8E]/50 bg-[#1B3328]",
+        icon: <CheckCircle2 className="h-7 w-7 text-[#6BBF8E]" />,
+      };
+    }
+    if (dec === "STEP_UP_REQUIRED") {
+      return {
+        tone: "warn" as const,
+        headline: "STEP_UP_REQUIRED — Extra Verification Needed",
+        border: "border-[#E6A15A]/50 bg-[#2E291F]",
+        icon: <ShieldAlert className="h-7 w-7 text-[#E6A15A]" />,
+      };
+    }
+    return {
+      tone: "critical" as const,
+      headline: "DENY — Access Blocked",
+      border: "border-[#D87568]/50 bg-[#332220]",
+      icon: <XCircle className="h-7 w-7 text-[#D87568]" />,
+    };
+  };
+
+  const activeOutcome = evalResult ? decisionDisplay(evalResult.decision) : null;
 
   return (
     <div className="space-y-6">
       <SectionIntro
-        eyebrow="Objective 3 · Continuous Access Verification"
         title="Zero-Trust Security"
-        description="Enforces 'Never Trust, Always Verify' through dynamic trust computation across user baseline, device posture, network micro-segmentation, MFA state, and behavioral anomaly risk."
-        rightSlot={<StatusBadge label="Default-Deny Architecture" variant="blue" />}
+        description="Verify every IT and OT access request by checking identity, device health, network zone, and multi-factor authentication."
+        rightSlot={
+          <StatusBadge
+            label={`${policies.filter((p) => p.is_enabled).length} of ${policies.length} Policies Active`}
+            tone="safe"
+          />
+        }
       />
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <StatCard
-          label="Active Policies"
-          value={`${enabledPolicies} / ${policies.length}`}
-          hint="Enforced at PDP"
-          tone="blue"
-          icon={<Lock className="h-4 w-4" />}
-        />
-        <StatCard
-          label="Approved Requests"
-          value={allowCount}
-          hint="ALLOW decisions"
-          tone="emerald"
-          icon={<ShieldCheck className="h-4 w-4" />}
-        />
-        <StatCard
-          label="Step-Up Challenges"
-          value={stepUpCount}
-          hint="MFA / posture re-verify"
-          tone="amber"
-          icon={<ShieldAlert className="h-4 w-4" />}
-        />
-        <StatCard
-          label="Denied Requests"
-          value={denyCount}
-          hint="Blocked by policy/zone"
-          tone="rose"
-          icon={<ShieldOff className="h-4 w-4" />}
-        />
-      </div>
+      {error && (
+        <div className="rounded-xl border border-[#D87568]/50 bg-[#D87568]/15 px-4 py-3 text-xs text-[#F09D92]">
+          {error}
+        </div>
+      )}
 
-      {/* Continuous Access Evaluator & Verdict */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-        <Panel className="xl:col-span-6">
-          <PanelHeader
-            title="Policy Decision Point (PDP) Access Verification"
-            subtitle="Test real-time access authorization against current session identity and contextual telemetry."
-          />
-          <form onSubmit={handleEvaluate} className="p-5 space-y-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                Target Resource &amp; Action
-              </label>
-              <select
-                value={selectedPairIdx}
-                onChange={(e) => setSelectedPairIdx(Number(e.target.value))}
-                className="w-full rounded-lg border border-slate-700/80 bg-[#090d16] px-3 py-2.5 text-xs text-slate-200 focus:border-blue-500 focus:outline-none"
-              >
-                {RESOURCE_ACTIONS.map((ra, idx) => (
-                  <option key={ra.label} value={idx}>
-                    {ra.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                Origin Micro-Segmentation Zone
-              </label>
-              <div className="grid grid-cols-2 gap-2.5">
-                {ZONES.map((z) => {
-                  const selected = networkZone === z.id;
-                  return (
-                    <button
-                      key={z.id}
-                      type="button"
-                      onClick={() => setNetworkZone(z.id)}
-                      className={`text-left rounded-lg border p-2.5 transition-all ${
-                        selected
-                          ? "border-blue-500/60 bg-blue-500/10"
-                          : "border-slate-800 bg-[#090d16] hover:border-slate-700"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-medium text-slate-200">{z.label}</span>
-                        <span className="font-mono text-[10px] text-teal-400">{z.weight}</span>
-                      </div>
-                      <div className="mt-0.5 text-[10px] text-slate-500">{z.tier}</div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+      {/* Prominent Access Decision + Verification Form */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {canEvaluate && (
+          <Panel className="lg:col-span-5">
+            <PanelHeader
+              title="Verify IT / OT Access"
+              subtitle="Test whether an access request meets Zero-Trust rules."
+            />
+            <form onSubmit={handleVerifyAccess} className="p-5 space-y-4">
               <div>
-                <div className="flex justify-between text-xs mb-1">
-                  <span className="text-slate-300">Device Posture</span>
-                  <span className="font-mono text-blue-300">{devicePosture}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={10}
-                  max={100}
-                  value={devicePosture}
-                  onChange={(e) => setDevicePosture(Number(e.target.value))}
-                  className="w-full accent-blue-500"
-                />
+                <label className="block text-xs font-medium text-[#A9B5A8] mb-1.5">
+                  Requested Operation
+                </label>
+                <select
+                  value={actionIdx}
+                  onChange={(e) => setActionIdx(Number(e.target.value))}
+                  className="w-full rounded-lg border border-[#2F4A3C] bg-[#1A2C24] px-3 py-2 text-sm text-[#E8E8D8]"
+                >
+                  {REQUESTED_ACTIONS.map((item, i) => (
+                    <option key={item.label} value={i}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
               </div>
+
               <div>
-                <div className="flex justify-between text-xs mb-1">
-                  <span className="text-slate-300">Anomaly Risk Events</span>
-                  <span className="font-mono text-amber-300">{recentAnomalies} events</span>
+                <label className="block text-xs font-medium text-[#A9B5A8] mb-1.5">
+                  Network Location
+                </label>
+                <select
+                  value={networkZone}
+                  onChange={(e) => setNetworkZone(e.target.value)}
+                  className="w-full rounded-lg border border-[#2F4A3C] bg-[#1A2C24] px-3 py-2 text-sm text-[#E8E8D8]"
+                >
+                  {ZONES.map((z) => (
+                    <option key={z.id} value={z.id}>
+                      {z.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="font-medium text-[#A9B5A8]">Device Health Posture</span>
+                  <span className="font-semibold tabular-nums text-[#E8E8D8]">
+                    {devicePosture}%
+                  </span>
                 </div>
                 <input
                   type="range"
                   min={0}
-                  max={12}
-                  value={recentAnomalies}
-                  onChange={(e) => setRecentAnomalies(Number(e.target.value))}
-                  className="w-full accent-amber-500"
+                  max={100}
+                  value={devicePosture}
+                  onChange={(e) => setDevicePosture(Number(e.target.value))}
+                  className="w-full accent-[#D9A441]"
                 />
               </div>
-            </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+              <label className="flex items-center justify-between rounded-lg border border-[#2F4A3C] bg-[#1A2C24] px-3.5 py-2.5 text-xs text-[#E8E8D8]">
+                <span className="flex items-center gap-2">
+                  <Lock className="h-3.5 w-3.5 text-[#D9A441]" />
+                  Multi-Factor Authentication (MFA) Verified
+                </span>
                 <input
                   type="checkbox"
                   checked={mfaVerified}
                   onChange={(e) => setMfaVerified(e.target.checked)}
-                  className="accent-teal-500"
                 />
-                MFA Hardware / TOTP Claim Verified
               </label>
 
               <button
                 type="submit"
                 disabled={loading}
-                className="inline-flex items-center gap-2 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-4 py-2 text-xs font-medium text-white transition-colors"
+                className="w-full rounded-lg bg-[#D9A441] hover:bg-[#C69234] disabled:opacity-60 px-4 py-2.5 text-xs font-semibold text-[#14231D] transition-colors"
               >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                {loading ? "Evaluating..." : "Evaluate Access Request"}
+                {loading ? "Verifying..." : "Evaluate Access Request"}
               </button>
-            </div>
-          </form>
-        </Panel>
+            </form>
+          </Panel>
+        )}
 
-        <Panel className="xl:col-span-6 flex flex-col">
+        {/* Most Prominent Element: Access Decision Result */}
+        <Panel className={canEvaluate ? "lg:col-span-7 flex flex-col" : "lg:col-span-12"}>
           <PanelHeader
-            title="Trust Evaluation Outcome"
-            subtitle="Real-time decision breakdown persisted to access_decisions."
+            title="Access Decision"
+            subtitle="Decision outcome, trust evaluation, MFA status, and verification checks."
           />
           <div className="p-5 flex-1 flex flex-col justify-center">
-            {evalResult ? (
+            {evalResult && activeOutcome ? (
               <div className="space-y-4">
-                <div
-                  className={`rounded-xl border p-4 flex flex-wrap items-center justify-between gap-4 ${
-                    evalResult.decision === "ALLOW"
-                      ? "border-emerald-500/40 bg-emerald-500/10"
-                      : evalResult.decision === "STEP_UP_REQUIRED"
-                      ? "border-amber-500/40 bg-amber-500/10"
-                      : "border-rose-500/40 bg-rose-500/10"
-                  }`}
-                >
-                  <div className="flex items-center gap-4">
-                    {/* Continuous Trust SVG Gauge */}
-                    <svg viewBox="0 0 80 80" className="w-16 h-16 shrink-0">
-                      <circle
-                        cx="40"
-                        cy="40"
-                        r="32"
-                        fill="none"
-                        stroke="#1e293b"
-                        strokeWidth="6"
+                <div className={`rounded-xl border p-5 flex items-start gap-4 ${activeOutcome.border}`}>
+                  <div className="shrink-0 mt-0.5">{activeOutcome.icon}</div>
+                  <div className="min-w-0">
+                    <div className="text-lg font-semibold text-[#E8E8D8]">
+                      {activeOutcome.headline}
+                    </div>
+                    <p className="mt-1 text-sm text-[#E8E8D8]/90">{evalResult.reason}</p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <StatusBadge
+                        label={`Trust Score: ${evalResult.computed_trust_score} / 100`}
+                        tone={activeOutcome.tone}
                       />
-                      <circle
-                        cx="40"
-                        cy="40"
-                        r="32"
-                        fill="none"
-                        stroke={
-                          evalResult.decision === "ALLOW"
-                            ? "#10b981"
-                            : evalResult.decision === "STEP_UP_REQUIRED"
-                            ? "#f59e0b"
-                            : "#f43f5e"
-                        }
-                        strokeWidth="6"
-                        strokeLinecap="round"
-                        strokeDasharray={`${(evalResult.computed_trust_score / 100) * 201} 201`}
-                        transform="rotate(-90 40 40)"
+                      <StatusBadge
+                        label={`Device Posture: ${devicePosture}%`}
+                        tone={devicePosture >= 75 ? "safe" : "warn"}
                       />
-                      <text
-                        x="40"
-                        y="44"
-                        textAnchor="middle"
-                        fill="#f8fafc"
-                        fontSize="14"
-                        fontWeight="600"
-                        fontFamily="monospace"
-                      >
-                        {Math.round(evalResult.computed_trust_score)}
-                      </text>
-                    </svg>
-                    <div>
-                      <div className="text-[11px] font-mono uppercase tracking-wider text-slate-300">
-                        {evalResult.policy_name}
-                      </div>
-                      <div className="text-sm font-medium text-slate-100 mt-0.5">
-                        {evalResult.reason}
-                      </div>
-                    </div>
-                  </div>
-                  <StatusBadge
-                    label={evalResult.decision}
-                    variant={
-                      evalResult.decision === "ALLOW"
-                        ? "emerald"
-                        : evalResult.decision === "STEP_UP_REQUIRED"
-                        ? "amber"
-                        : "rose"
-                    }
-                  />
-                </div>
-
-                <div className="grid grid-cols-3 gap-3 text-xs font-mono">
-                  <div className="rounded-lg border border-slate-800 bg-[#090d16] p-3">
-                    <div className="text-[10px] text-slate-400 uppercase">Computed Trust</div>
-                    <div className="mt-1 text-lg font-semibold text-blue-300 tabular-nums">
-                      {evalResult.computed_trust_score}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-slate-800 bg-[#090d16] p-3">
-                    <div className="text-[10px] text-slate-400 uppercase">Policy Threshold</div>
-                    <div className="mt-1 text-lg font-semibold text-slate-200 tabular-nums">
-                      {evalResult.required_trust_score}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-slate-800 bg-[#090d16] p-3">
-                    <div className="text-[10px] text-slate-400 uppercase">Risk Penalty</div>
-                    <div className="mt-1 text-lg font-semibold text-amber-400 tabular-nums">
-                      -{evalResult.behavior_risk_penalty}
+                      <StatusBadge
+                        label={mfaVerified ? "MFA Verified" : "MFA Missing"}
+                        tone={mfaVerified ? "safe" : "warn"}
+                      />
                     </div>
                   </div>
                 </div>
 
-                <div className="space-y-2">
-                  {evalResult.checks.map((chk) => (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {evalResult.checks.map((c) => (
                     <div
-                      key={chk.check}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800/80 bg-[#090d16] px-3.5 py-2 text-xs"
+                      key={c.check}
+                      className="rounded-lg border border-[#2F4A3C] bg-[#1A2C24] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
                     >
-                      <div className="flex items-center gap-2">
-                        {chk.passed ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                        ) : (
-                          <XCircle className="h-3.5 w-3.5 text-rose-400" />
-                        )}
-                        <span className="font-medium text-slate-200">{chk.check}</span>
-                      </div>
-                      <span className="font-mono text-[11px] text-slate-400">{chk.detail}</span>
+                      <span className="text-[#E8E8D8] font-medium">{c.check}</span>
+                      <StatusBadge
+                        label={c.passed ? "Pass" : "Fail"}
+                        tone={c.passed ? "safe" : "critical"}
+                      />
                     </div>
                   ))}
                 </div>
               </div>
             ) : (
-              <div className="text-center py-10 text-xs text-slate-500 space-y-2">
-                <ShieldAlert className="h-8 w-8 text-slate-600 mx-auto" />
-                <div>
-                  Submit an access evaluation request to view live trust score breakdown and enforcement checks.
+              <div className="rounded-xl border border-dashed border-[#2F4A3C] bg-[#1A2C24] p-8 text-center">
+                <ShieldCheck className="mx-auto h-8 w-8 text-[#A9C6AE]" />
+                <div className="mt-2 text-sm font-medium text-[#E8E8D8]">
+                  Ready to Verify Access
                 </div>
+                <p className="mt-1 text-xs text-[#A9B5A8]">
+                  {canEvaluate
+                    ? "Select an operation, network location, and MFA state to see whether access is allowed or blocked."
+                    : "Review active security policies and recent access decisions below."}
+                </p>
               </div>
             )}
           </div>
         </Panel>
       </div>
 
-      {error && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-300">
-          {error}
-        </div>
-      )}
-
-      {/* Zero-Trust Policies Table */}
+      {/* Security Policy Status */}
       <Panel>
         <PanelHeader
-          title="Enforced Zero-Trust Policies"
-          subtitle="Toggle policy enforcement state or inspect required permissions, trust thresholds, and allowed network zones."
+          title="Security Policy Status"
+          subtitle="Active Zero-Trust enforcement rules protecting IT and OT resources."
         />
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[#0b101b] text-slate-400 border-b border-slate-800">
-              <tr>
-                <th className="px-4 py-2.5 font-medium">Policy Name</th>
-                <th className="px-4 py-2.5 font-medium">Resource → Action</th>
-                <th className="px-4 py-2.5 font-medium">Required Permission</th>
-                <th className="px-4 py-2.5 font-medium">Min Trust</th>
-                <th className="px-4 py-2.5 font-medium">Allowed Zones</th>
-                <th className="px-4 py-2.5 font-medium">MFA</th>
-                <th className="px-4 py-2.5 font-medium">State</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/70">
-              {policies.map((p) => (
-                <tr key={p.policy_id} className="hover:bg-slate-800/30">
-                  <td className="px-4 py-2.5 font-mono text-blue-300">{p.policy_name}</td>
-                  <td className="px-4 py-2.5 text-slate-200">
-                    {p.resource_name} → {p.action_name}
-                  </td>
-                  <td className="px-4 py-2.5 font-mono text-slate-300">{p.required_permission}</td>
-                  <td className="px-4 py-2.5 font-mono tabular-nums">{p.min_trust_score}</td>
-                  <td className="px-4 py-2.5 font-mono text-[11px] text-slate-400">
-                    {p.allowed_zones}
-                  </td>
-                  <td className="px-4 py-2.5">{p.require_mfa ? "Required" : "Optional"}</td>
-                  <td className="px-4 py-2.5">
-                    <button
-                      type="button"
-                      onClick={() => handleTogglePolicy(p)}
-                      className={`px-2.5 py-1 rounded-md border text-[11px] font-mono transition-colors ${
-                        p.is_enabled
-                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
-                          : "border-slate-700 bg-slate-800 text-slate-400 hover:text-slate-200"
-                      }`}
-                    >
-                      {p.is_enabled ? "ENABLED" : "DISABLED"}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="divide-y divide-[#2F4A3C]">
+          {policies.map((pol) => (
+            <div
+              key={pol.policy_id}
+              className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+            >
+              <div className="max-w-xl">
+                <div className="font-medium text-[#E8E8D8]">{pol.policy_name.replace(/_/g, " ")}</div>
+                <div className="mt-0.5 text-[#A9B5A8]">{pol.description}</div>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <StatusBadge
+                  label={pol.require_mfa ? "MFA Required" : "MFA Optional"}
+                  tone={pol.require_mfa ? "gold" : "muted"}
+                />
+                <StatusBadge
+                  label={pol.is_enabled ? "Enforced" : "Paused"}
+                  tone={pol.is_enabled ? "safe" : "warn"}
+                />
+                {canManagePolicy && (
+                  <button
+                    type="button"
+                    onClick={() => handleTogglePolicy(pol)}
+                    className="rounded-lg border border-[#2F4A3C] bg-[#1A2C24] hover:bg-[#2A4034] px-2.5 py-1 text-xs font-medium text-[#E8E8D8] transition-colors"
+                  >
+                    {pol.is_enabled ? "Pause" : "Enable"}
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
         </div>
       </Panel>
 
-      {/* Access Decision Audit Log */}
+      {/* Important Access History */}
       <Panel>
         <PanelHeader
-          title="Zero-Trust Access Decision History"
-          subtitle="Every ALLOW, STEP_UP_REQUIRED, and DENY decision recorded in MySQL."
+          title="Recent Access History"
+          subtitle="Latest Zero-Trust access decisions recorded in the audit store."
         />
-        <div className="overflow-x-auto max-h-64">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[#0b101b] text-slate-400 sticky top-0 border-b border-slate-800">
-              <tr>
-                <th className="px-4 py-2.5 font-medium">Time</th>
-                <th className="px-4 py-2.5 font-medium">Operator</th>
-                <th className="px-4 py-2.5 font-medium">Resource / Action</th>
-                <th className="px-4 py-2.5 font-medium">Zone</th>
-                <th className="px-4 py-2.5 font-medium">Trust</th>
-                <th className="px-4 py-2.5 font-medium">Decision</th>
-                <th className="px-4 py-2.5 font-medium">Reason</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/70">
-              {decisions.length === 0 ? (
+        <div className="overflow-x-auto max-h-72">
+          {decisions.length === 0 ? (
+            <div className="p-6 text-center text-sm text-[#A9B5A8]">
+              No access evaluations recorded yet.
+            </div>
+          ) : (
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-[#2F4A3C] bg-[#1A2C24] text-[#A9B5A8]">
                 <tr>
-                  <td colSpan={7} className="px-4 py-6 text-center text-slate-500">
-                    No access decisions recorded yet.
-                  </td>
+                  <th className="py-2.5 px-4 font-medium">User</th>
+                  <th className="py-2.5 px-4 font-medium">Operation</th>
+                  <th className="py-2.5 px-4 font-medium">Location</th>
+                  <th className="py-2.5 px-4 font-medium">Trust Score</th>
+                  <th className="py-2.5 px-4 font-medium">Decision</th>
+                  <th className="py-2.5 px-4 font-medium">Reason</th>
                 </tr>
-              ) : (
-                decisions.map((d) => (
-                  <tr key={d.decision_id} className="hover:bg-slate-800/30">
-                    <td className="px-4 py-2.5 font-mono text-slate-400 tabular-nums">
-                      {new Date(d.evaluated_at).toLocaleString()}
-                    </td>
-                    <td className="px-4 py-2.5 text-slate-200">{d.username || "system"}</td>
-                    <td className="px-4 py-2.5 font-mono text-slate-300">
-                      {d.resource_name}.{d.action_name}
-                    </td>
-                    <td className="px-4 py-2.5 font-mono text-[11px] text-slate-400">
-                      {d.network_zone}
-                    </td>
-                    <td className="px-4 py-2.5 font-mono tabular-nums">{d.computed_trust_score}</td>
-                    <td className="px-4 py-2.5">
-                      <StatusBadge
-                        label={d.decision}
-                        variant={
-                          d.decision === "ALLOW"
-                            ? "emerald"
-                            : d.decision === "STEP_UP_REQUIRED"
-                            ? "amber"
-                            : "rose"
-                        }
-                      />
-                    </td>
-                    <td className="px-4 py-2.5 text-slate-400 max-w-md truncate">{d.reason}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-[#2F4A3C]">
+                {decisions.slice(0, 12).map((d) => {
+                  const tone =
+                    d.decision === "ALLOW"
+                      ? "safe"
+                      : d.decision === "STEP_UP_REQUIRED"
+                      ? "warn"
+                      : "critical";
+                  return (
+                    <tr key={d.decision_id} className="hover:bg-[#2A4034]/60">
+                      <td className="py-2.5 px-4 font-medium text-[#E8E8D8]">
+                        {d.username || "system"}
+                      </td>
+                      <td className="py-2.5 px-4 text-[#A9B5A8]">{d.action_name.replace(/_/g, " ")}</td>
+                      <td className="py-2.5 px-4 text-[#A9B5A8]">{zoneLabel(d.network_zone)}</td>
+                      <td className="py-2.5 px-4 tabular-nums text-[#E8E8D8]">
+                        {d.computed_trust_score.toFixed(0)} / 100
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <StatusBadge label={d.decision} tone={tone} />
+                      </td>
+                      <td className="py-2.5 px-4 text-[#A9B5A8] max-w-xs truncate">{d.reason}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
         </div>
       </Panel>
     </div>

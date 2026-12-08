@@ -310,3 +310,165 @@ def test_authenticated_end_to_end_flows():
         # Admin logout revokes admin session
         assert client.post("/api/auth/logout", headers=headers).status_code == 200
         assert client.get("/api/auth/me", headers=headers).status_code == 401
+
+
+@pytest.mark.skipif(not db.check_health().get("connected"), reason="MySQL resinet_db not yet initialized/configured in .env")
+def test_it_ot_login_separation_and_admin_access_management():
+    admin_user = settings.BOOTSTRAP_ADMIN_USERNAME
+    admin_pass = settings.BOOTSTRAP_ADMIN_PASSWORD
+    if not admin_pass or admin_pass == "CHANGE_ME_INITIAL_ADMIN_PASSWORD":
+        pytest.skip("BOOTSTRAP_ADMIN_PASSWORD not set in .env for live auth test.")
+
+    with TestClient(app) as client:
+        # 1. Administrator can authenticate via BOTH IT Login and OT Login
+        admin_ot = client.post(
+            "/api/auth/login",
+            json={"username": admin_user, "password": admin_pass, "network_zone": "OT_CONTROL_NET"},
+        )
+        assert admin_ot.status_code == 200, admin_ot.text
+        assert client.post("/api/auth/logout", headers={"Authorization": f"Bearer {admin_ot.json()['access_token']}"}).status_code == 200
+
+        admin_it = client.post(
+            "/api/auth/login",
+            json={"username": admin_user, "password": admin_pass, "network_zone": "CORPORATE_IT"},
+        )
+        assert admin_it.status_code == 200, admin_it.text
+        admin_headers = {"Authorization": f"Bearer {admin_it.json()['access_token']}"}
+
+        # 2. Backend validates account_type -> department/role mappings strictly
+        bad_it_map = client.post(
+            "/api/iam/users",
+            headers=admin_headers,
+            json={
+                "username": f"bad_it_{secrets.token_hex(3)}",
+                "email": f"bad_it_{secrets.token_hex(3)}@resinet.local",
+                "password": "StrongPassword!9",
+                "full_name": "Invalid IT User",
+                "account_type": "IT_USER",
+                "role_name": "ot_operator",
+            },
+        )
+        assert bad_it_map.status_code == 400
+
+        bad_ot_map = client.post(
+            "/api/iam/users",
+            headers=admin_headers,
+            json={
+                "username": f"bad_ot_{secrets.token_hex(3)}",
+                "email": f"bad_ot_{secrets.token_hex(3)}@resinet.local",
+                "password": "StrongPassword!9",
+                "full_name": "Invalid OT User",
+                "account_type": "OT_USER",
+                "role_name": "soc_analyst",
+            },
+        )
+        assert bad_ot_map.status_code == 400
+
+        # 3. Admin creates IT_USER, OT_USER, and ADMINISTRATOR accounts
+        it_uname = f"it_user_{secrets.token_hex(3)}"
+        ot_uname = f"ot_user_{secrets.token_hex(3)}"
+        adm2_uname = f"adm_user_{secrets.token_hex(3)}"
+        pwd = f"ResiNet#{secrets.token_hex(5)}!"
+
+        it_create = client.post(
+            "/api/iam/users",
+            headers=admin_headers,
+            json={
+                "username": it_uname,
+                "email": f"{it_uname}@resinet.local",
+                "password": pwd,
+                "full_name": "Test IT Analyst",
+                "account_type": "IT_USER",
+                "role_name": "soc_analyst",
+            },
+        )
+        assert it_create.status_code == 200, it_create.text
+        assert it_create.json()["department"] == "IT"
+        it_uid = it_create.json()["user_id"]
+
+        ot_create = client.post(
+            "/api/iam/users",
+            headers=admin_headers,
+            json={
+                "username": ot_uname,
+                "email": f"{ot_uname}@resinet.local",
+                "password": pwd,
+                "full_name": "Test OT Operator",
+                "account_type": "OT_USER",
+                "role_name": "ot_operator",
+            },
+        )
+        assert ot_create.status_code == 200, ot_create.text
+        assert ot_create.json()["department"] == "OT"
+        ot_uid = ot_create.json()["user_id"]
+
+        adm2_create = client.post(
+            "/api/iam/users",
+            headers=admin_headers,
+            json={
+                "username": adm2_uname,
+                "email": f"{adm2_uname}@resinet.local",
+                "password": pwd,
+                "full_name": "Test Secondary Admin",
+                "account_type": "ADMINISTRATOR",
+                "role_name": "admin",
+            },
+        )
+        assert adm2_create.status_code == 200, adm2_create.text
+        assert adm2_create.json()["department"] == "Administration"
+        assert adm2_create.json()["role_name"] == "admin"
+        adm2_uid = adm2_create.json()["user_id"]
+
+        # 4. Cross-domain login rejection & single-portal login enforcement
+        assert client.post(
+            "/api/auth/login",
+            json={"username": it_uname, "password": pwd, "network_zone": "OT_CONTROL_NET"},
+        ).status_code == 403
+
+        assert client.post(
+            "/api/auth/login",
+            json={"username": ot_uname, "password": pwd, "network_zone": "CORPORATE_IT"},
+        ).status_code == 403
+
+        it_login = client.post(
+            "/api/auth/login",
+            json={"username": it_uname, "password": pwd, "network_zone": "CORPORATE_IT"},
+        )
+        assert it_login.status_code == 200, it_login.text
+        it_headers = {"Authorization": f"Bearer {it_login.json()['access_token']}"}
+
+        ot_login = client.post(
+            "/api/auth/login",
+            json={"username": ot_uname, "password": pwd, "network_zone": "OT_CONTROL_NET"},
+        )
+        assert ot_login.status_code == 200, ot_login.text
+        ot_headers = {"Authorization": f"Bearer {ot_login.json()['access_token']}"}
+
+        # 5. Ordinary users (IT Analyst and OT Operator) CANNOT create admin accounts or view/manage IAM
+        for non_admin_headers in (it_headers, ot_headers):
+            esc_res = client.post(
+                "/api/iam/users",
+                headers=non_admin_headers,
+                json={
+                    "username": f"esc_{secrets.token_hex(3)}",
+                    "email": f"esc_{secrets.token_hex(3)}@resinet.local",
+                    "password": pwd,
+                    "full_name": "Unauthorized Admin",
+                    "account_type": "ADMINISTRATOR",
+                    "role_name": "admin",
+                },
+            )
+            assert esc_res.status_code == 403
+
+        # OT Operator cannot view IAM directory or modify Zero-Trust policies
+        assert client.get("/api/iam/users", headers=ot_headers).status_code == 403
+        assert client.post("/api/monitoring/adaptive-update", headers=ot_headers, json={"dataset": "ton_iot_modbus"}).status_code == 403
+
+        # 6. Audit logs record login domain & creations
+        audits = client.get("/api/iam/audit-logs?limit=30", headers=admin_headers).json()
+        assert any("OT Login" in (a.get("user_action") or "") or "IT Login" in (a.get("user_action") or "") for a in audits)
+
+        # Clean up test accounts cleanly (deactivate rather than destructive delete)
+        for uid in (it_uid, ot_uid, adm2_uid):
+            assert client.patch(f"/api/iam/users/{uid}", headers=admin_headers, json={"is_active": False}).status_code == 200
+        assert client.post("/api/auth/logout", headers=admin_headers).status_code == 200

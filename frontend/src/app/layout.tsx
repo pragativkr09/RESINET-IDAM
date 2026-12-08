@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "ResiNet-IDAM | Enterprise IT-OT Intrusion Defense & Zero-Trust Platform",
+  title: "ResiNet-IDAM | IT-OT Security Management Platform",
   description:
-    "An Adaptive Deep Learning and Zero-Trust Framework for Detecting Zero-Day Intrusions in IT-OT Hybrid Critical Infrastructures.",
+    "Adaptive Deep Learning and Zero-Trust Security Management for IT-OT Hybrid Infrastructures.",
 };
 
 export default function RootLayout({
@@ -14,7 +14,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="dark">
-      <body className="min-h-screen bg-[#090d16] font-sans text-slate-200 antialiased selection:bg-blue-500/30 selection:text-blue-100">
+      <body className="min-h-screen bg-[#14231D] font-sans text-[#E8E8D8] antialiased selection:bg-[#D9A441]/30 selection:text-[#E8E8D8]">
         {children}
       </body>
     </html>

@@ -95,6 +95,27 @@ def sanitize_user_profile(user_row: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+OT_DEPARTMENTS = {"OT", "OT OPERATIONS", "ICS", "SCADA"}
+
+
+def _resolve_login_domain(network_zone: str) -> str:
+    if network_zone == "OT_CONTROL_NET":
+        return "OT"
+    if network_zone in ("CORPORATE_IT", "VPN_REMOTE"):
+        return "IT"
+    return "EXTERNAL"
+
+
+def _resolve_account_domain(user_row: Dict[str, Any]) -> str:
+    role_name = str(user_row.get("role_name") or "").strip().lower()
+    dept = str(user_row.get("department") or "").strip().upper()
+    if role_name == "admin":
+        return "ANY"
+    if role_name == "ot_operator" or dept in OT_DEPARTMENTS:
+        return "OT"
+    return "IT"
+
+
 def authenticate_user(
     username: str,
     password: str,
@@ -151,13 +172,44 @@ def authenticate_user(
         log_audit_event(
             "AUTH_LOGIN",
             f"Invalid password for '{username}' (attempt {attempts}/5)",
-            "Password hash verification failed",
+            f"Password hash verification failed (login_domain={_resolve_login_domain(network_zone)})",
             "DENIED",
             user_id=user["user_id"],
             username=username,
             ip_source=ip_address,
         )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password.")
+
+    login_domain = _resolve_login_domain(network_zone)
+    account_domain = _resolve_account_domain(user)
+    if account_domain == "OT" and login_domain != "OT":
+        log_audit_event(
+            "AUTH_LOGIN",
+            f"Cross-domain login blocked for OT user '{username}'",
+            f"Selected login_domain={login_domain} (zone={network_zone}); required OT Login",
+            "DENIED",
+            user_id=user["user_id"],
+            username=username,
+            ip_source=ip_address,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This OT account must sign in using OT Login.",
+        )
+    if account_domain == "IT" and login_domain == "OT":
+        log_audit_event(
+            "AUTH_LOGIN",
+            f"Cross-domain login blocked for IT user '{username}'",
+            f"Selected login_domain={login_domain} (zone={network_zone}); required IT Login",
+            "DENIED",
+            user_id=user["user_id"],
+            username=username,
+            ip_source=ip_address,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This IT account must sign in using IT Login.",
+        )
 
     # Successful authentication -> reset failed attempts & create bound session
     session_id = str(uuid.uuid4())
@@ -194,8 +246,8 @@ def authenticate_user(
 
     log_audit_event(
         "AUTH_LOGIN",
-        f"Authenticated user '{username}' ({user['role_name']})",
-        f"Session {session_id} issued from zone={network_zone}, posture={device_posture_score}",
+        f"Authenticated user '{username}' ({user['role_name']}) via {login_domain} Login",
+        f"login_domain={login_domain}, zone={network_zone}, session={session_id}, posture={device_posture_score}",
         "SUCCESS",
         user_id=user["user_id"],
         username=username,
@@ -294,9 +346,58 @@ def revoke_session(session_id: str, actor_user: Dict[str, Any], ip_address: str)
 
 
 def create_user_account(data: Dict[str, Any], actor_user: Optional[Dict[str, Any]], ip_address: str) -> Dict[str, Any]:
-    role = db.fetch_one("SELECT role_id, role_name FROM roles WHERE role_name = %s", (data["role_name"],))
+    account_type = data.get("account_type")
+    requested_role = str(data.get("role_name") or "soc_analyst").strip()
+    requested_dept = str(data.get("department") or "").strip()
+    requested_clearance = str(data.get("clearance_level") or "L1_STANDARD").strip()
+
+    actor_role = str(actor_user.get("role_name") or "").lower() if actor_user else "admin"
+
+    if account_type == "ADMINISTRATOR":
+        if actor_user and actor_role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only authorized administrators can create administrator accounts.",
+            )
+        if requested_role != "admin":
+            raise HTTPException(
+                status_code=400,
+                detail="Administrator accounts must use the 'admin' role.",
+            )
+        requested_dept = "Administration"
+        requested_clearance = "L4_CRITICAL"
+    elif account_type == "OT_USER":
+        if requested_role not in ("ot_operator", "auditor"):
+            raise HTTPException(
+                status_code=400,
+                detail="OT User accounts must use an OT-compatible role ('ot_operator' or 'auditor').",
+            )
+        requested_dept = "OT"
+    elif account_type == "IT_USER":
+        if requested_role not in ("soc_analyst", "auditor"):
+            raise HTTPException(
+                status_code=400,
+                detail="IT User accounts must use an IT-compatible role ('soc_analyst' or 'auditor').",
+            )
+        requested_dept = "IT"
+    else:
+        if requested_role == "admin":
+            if actor_user and actor_role != "admin":
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Only authorized administrators can create administrator accounts.",
+                )
+            if not requested_dept or requested_dept == "SOC":
+                requested_dept = "Administration"
+        elif requested_role == "ot_operator":
+            if not requested_dept or requested_dept.upper() in ("SOC", "IT"):
+                requested_dept = "OT"
+        elif not requested_dept:
+            requested_dept = "IT"
+
+    role = db.fetch_one("SELECT role_id, role_name FROM roles WHERE role_name = %s", (requested_role,))
     if not role:
-        raise HTTPException(status_code=400, detail=f"Unknown role '{data['role_name']}'.")
+        raise HTTPException(status_code=400, detail=f"Unknown role '{requested_role}'.")
     existing = db.fetch_one(
         "SELECT user_id FROM users WHERE username = %s OR email = %s",
         (data["username"], data["email"]),
@@ -316,8 +417,8 @@ def create_user_account(data: Dict[str, Any], actor_user: Optional[Dict[str, Any
             pwd_hash,
             data["full_name"],
             role["role_id"],
-            data.get("department", "SOC"),
-            data.get("clearance_level", "L1_STANDARD"),
+            requested_dept,
+            requested_clearance,
             float(data.get("trust_baseline", 80.0)),
         ),
     )
@@ -325,8 +426,8 @@ def create_user_account(data: Dict[str, Any], actor_user: Optional[Dict[str, Any
     actor_id = actor_user["user_id"] if actor_user else None
     log_audit_event(
         "IAM_USER_CREATE",
-        f"Created user '{data['username']}' with role '{role['role_name']}'",
-        f"Clearance={data.get('clearance_level', 'L1_STANDARD')}",
+        f"Created user '{data['username']}' ({role['role_name']}, dept={requested_dept})",
+        f"account_type={account_type or 'STANDARD'}, department={requested_dept}, clearance={requested_clearance}",
         "SUCCESS",
         user_id=actor_id,
         username=actor_name,

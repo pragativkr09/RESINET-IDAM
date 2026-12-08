@@ -2,8 +2,7 @@ export type SectionId =
   | "protection"
   | "monitoring"
   | "zero-trust"
-  | "iam"
-  | "about";
+  | "iam";
 
 export interface UserProfile {
   user_id: number;

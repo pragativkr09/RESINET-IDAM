@@ -69,14 +69,33 @@ def update_user(
     if not target:
         raise HTTPException(status_code=404, detail="User not found.")
 
+    actor = auth_ctx["user"]
+    actor_role = str(actor.get("role_name") or "").lower()
+    if payload.role_name == "admin" and actor_role != "admin":
+        raise HTTPException(status_code=403, detail="Only administrators can assign the admin role.")
+    if str(target.get("role_name") or "").lower() == "admin" and actor_role != "admin":
+        raise HTTPException(status_code=403, detail="Only administrators can modify administrator accounts.")
+    if user_id == actor["user_id"] and payload.is_active is False:
+        raise HTTPException(status_code=400, detail="You cannot deactivate your own active administrator account.")
+
     role_id = target["role_id"]
+    effective_role = target["role_name"]
     if payload.role_name is not None:
-        role = db.fetch_one("SELECT role_id FROM roles WHERE role_name = %s", (payload.role_name,))
+        role = db.fetch_one("SELECT role_id, role_name FROM roles WHERE role_name = %s", (payload.role_name,))
         if not role:
             raise HTTPException(status_code=400, detail=f"Unknown role '{payload.role_name}'.")
         role_id = role["role_id"]
+        effective_role = role["role_name"]
 
     department = payload.department if payload.department is not None else target["department"]
+    if payload.department is None and payload.role_name is not None:
+        if effective_role == "ot_operator":
+            department = "OT"
+        elif effective_role == "admin":
+            department = "Administration"
+        elif effective_role == "soc_analyst":
+            department = "IT"
+
     clearance = payload.clearance_level if payload.clearance_level is not None else target["clearance_level"]
     trust = payload.trust_baseline if payload.trust_baseline is not None else target["trust_baseline"]
     is_active = payload.is_active if payload.is_active is not None else target["is_active"]
@@ -99,8 +118,8 @@ def update_user(
 
     log_audit_event(
         "IAM_USER_UPDATE",
-        f"Updated user '{target['username']}'",
-        f"active={is_active}, clearance={clearance}, trust={trust}",
+        f"Updated user '{target['username']}' (role={effective_role}, dept={department}, active={is_active})",
+        f"active={is_active}, role={effective_role}, department={department}, clearance={clearance}",
         "SUCCESS",
         auth_ctx["user"]["user_id"],
         auth_ctx["user"]["username"],
