@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
+import pytest
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import RobustScaler
 from sklearn.dummy import DummyClassifier
@@ -181,6 +182,13 @@ def test_synthetic_runtime_projection_scaling():
 # TIER 2: REAL-DATASET INTEGRITY TESTS (READ-ONLY, ZERO TRAINING)
 # =========================================================================
 
+_SKIP_FULL_CICIDS = pytest.mark.skipif(
+    not PARQUET_PATH.exists(),
+    reason="Full 245MB CIC-IDS2017 Parquet is excluded via .gitignore in this repo.",
+)
+
+
+@_SKIP_FULL_CICIDS
 def test_real_dataset_sha256_and_metadata():
     """Verify Parquet file SHA-256 fingerprint, file size, row groups, and total rows."""
     sha256_hasher = hashlib.sha256()
@@ -206,6 +214,7 @@ def _get_clean_and_conflicts():
     return _cached_clean, _cached_conflicts
 
 
+@_SKIP_FULL_CICIDS
 def test_real_dataset_conflict_count_and_clean_core():
     """Verify CICIDSLoader isolates exactly 1,436 conflict rows and 2,496,749 clean core rows."""
     df_clean, df_conflicts = _get_clean_and_conflicts()
@@ -219,6 +228,7 @@ def test_real_dataset_conflict_count_and_clean_core():
     assert attack_count == 425_023, f"Expected 425,023 attack rows, got {attack_count}"
 
 
+@_SKIP_FULL_CICIDS
 def test_real_dataset_capture_file_reconciliation():
     """Verify capture-file row counts reconcile with Phase A audit figures."""
     df_clean, _ = _get_clean_and_conflicts()
@@ -240,6 +250,7 @@ def test_real_dataset_capture_file_reconciliation():
         )
 
 
+@_SKIP_FULL_CICIDS
 def test_real_dataset_withheld_campaign_reconciliation():
     """Verify withheld Campaigns A-F sum to exactly 1,597,630 rows."""
     df_clean, _ = _get_clean_and_conflicts()
@@ -260,6 +271,7 @@ def test_real_dataset_withheld_campaign_reconciliation():
     assert n_benign == 1_181_757, f"Expected 1,181,757 campaign benign, got {n_benign}"
 
 
+@_SKIP_FULL_CICIDS
 def test_real_dataset_14_attack_distribution():
     """Verify all 14 clean attack categories match Phase A empirical audit exactly."""
     df_clean, _ = _get_clean_and_conflicts()

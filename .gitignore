@@ -3,7 +3,12 @@ venv/
 __pycache__/
 *.py[cod]
 .env
+.env.local
 .streamlit/secrets.toml
+
+frontend/node_modules/
+frontend/.next/
+frontend/out/
 
 IT/Monday-WorkingHours.pcap_ISCX.csv
 IT/Tuesday-WorkingHours.pcap_ISCX.csv

@@ -1,0 +1,60 @@
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+from pydantic import BaseModel, Field
+
+
+class SampleAnalysisRequest(BaseModel):
+    dataset: str = Field(
+        default="unsw_nb15",
+        pattern="^(unsw_nb15|cicids2017_sample|ot_ics|ton_iot_modbus|ton_iot_fridge|ton_iot_thermostat|ton_iot_weather|ton_iot_garage_door|ton_iot_gps_tracker|ton_iot_motion_light)$",
+    )
+    sample_size: int = Field(default=50, ge=5, le=500)
+    anomaly_threshold_percentile: str = Field(default="tau_95", pattern="^(tau_90|tau_95|tau_99)$")
+    partition: str = Field(default="decontaminated_test", pattern="^(decontaminated_test|original_test|full)$")
+
+
+class FlowPredictionItem(BaseModel):
+    flow_id: str
+    domain: str
+    dataset_source: str
+    detection_category: str
+    predicted_class: str
+    ground_truth_label: Optional[str] = None
+    confidence_score: float
+    anomaly_score: float
+    anomaly_threshold: float
+    is_potential_zero_day: bool
+    threat_severity: str
+    model_used: str
+    notes: Optional[str] = None
+
+
+class DetectionBatchResponse(BaseModel):
+    domain: str
+    dataset_source: str
+    total_flows: int
+    benign_count: int
+    known_attack_count: int
+    unknown_anomaly_count: int
+    potential_zero_day_count: int
+    severity_breakdown: Dict[str, int]
+    class_breakdown: Dict[str, int]
+    scientific_disclaimer: str
+    results: List[FlowPredictionItem]
+
+
+class AlertRecord(BaseModel):
+    alert_id: int
+    timestamp: datetime
+    flow_id: str
+    domain: str
+    dataset_source: str
+    detection_engine: str
+    detection_category: str
+    predicted_class: str
+    confidence_score: float
+    anomaly_score: float
+    anomaly_threshold: float
+    is_potential_zero_day: bool
+    threat_severity: str
+    dest_port: int

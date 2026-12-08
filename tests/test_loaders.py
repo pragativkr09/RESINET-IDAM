@@ -5,13 +5,14 @@ and conflicting-pattern isolation.
 """
 
 import pandas as pd
+import pytest
 from src.data.loaders import (
     CICIDSLoader,
     UNSWLoader,
     OTICSLoader,
     ToNIoTLoader,
 )
-from src.config import TON_IOT_DEVICES
+from src.config import DATASET_PATHS, TON_IOT_DEVICES
 
 
 def test_otics_loader():
@@ -55,6 +56,10 @@ def test_ton_iot_loader_pruning():
         assert not df["time"].isnull().any(), f"Device {dev} has null times after pruning"
 
 
+@pytest.mark.skipif(
+    not DATASET_PATHS["cicids2017_dedup"].exists(),
+    reason="Full 245MB CIC-IDS2017 Parquet is excluded via .gitignore in this repo.",
+)
 def test_cicids_loader_conflict_isolation():
     """Verify CIC-IDS2017 loader can isolate the 1,436 conflicting-label rows."""
     df_main, df_conflicts = CICIDSLoader.load(deduplicated=True, exclude_conflicts=True)

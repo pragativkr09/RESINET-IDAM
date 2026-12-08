@@ -1,0 +1,142 @@
+{
+  "pipeline": "ToN_IoT Unsupervised PyTorch Autoencoder Profiling",
+  "paradigm": "Unsupervised telemetry reconstruction profiling (NO supervised labels fabricated)",
+  "devices": {
+    "fridge": {
+      "active_records": 232382,
+      "baseline_train": 162667,
+      "holdout_test": 69715,
+      "features": [
+        "fridge_temperature",
+        "temp_condition"
+      ],
+      "fit_time_seconds": 10.7,
+      "calibrated_thresholds": {
+        "tau_90": 0.049815,
+        "tau_95": 0.069614,
+        "tau_99": 0.099489
+      },
+      "holdout_alarm_rate_tau_95_pct": 5.22,
+      "holdout_alarm_rate_tau_99_pct": 3.74,
+      "score_separation_ratio": 1.0004,
+      "artifact_file": "ton_iot_fridge_autoencoder.pt"
+    },
+    "garage_door": {
+      "active_records": 211576,
+      "baseline_train": 148103,
+      "holdout_test": 63473,
+      "features": [
+        "door_state",
+        "sphone_signal"
+      ],
+      "fit_time_seconds": 11.25,
+      "calibrated_thresholds": {
+        "tau_90": 0.023531,
+        "tau_95": 0.023531,
+        "tau_99": 0.023531
+      },
+      "holdout_alarm_rate_tau_95_pct": 10.11,
+      "holdout_alarm_rate_tau_99_pct": 10.11,
+      "score_separation_ratio": 1.006,
+      "artifact_file": "ton_iot_garage_door_autoencoder.pt"
+    },
+    "gps_tracker": {
+      "active_records": 236982,
+      "baseline_train": 165887,
+      "holdout_test": 71095,
+      "features": [
+        "latitude",
+        "longitude"
+      ],
+      "fit_time_seconds": 9.28,
+      "calibrated_thresholds": {
+        "tau_90": 0.002627,
+        "tau_95": 0.003304,
+        "tau_99": 0.005356
+      },
+      "holdout_alarm_rate_tau_95_pct": 3.52,
+      "holdout_alarm_rate_tau_99_pct": 0.87,
+      "score_separation_ratio": 0.9781,
+      "artifact_file": "ton_iot_gps_tracker_autoencoder.pt"
+    },
+    "modbus": {
+      "active_records": 374146,
+      "baseline_train": 261902,
+      "holdout_test": 112244,
+      "features": [
+        "fc1_coil",
+        "fc2_input",
+        "fc3_holding",
+        "fc4_register"
+      ],
+      "fit_time_seconds": 8.32,
+      "calibrated_thresholds": {
+        "tau_90": 0.231838,
+        "tau_95": 0.377231,
+        "tau_99": 1.023444
+      },
+      "holdout_alarm_rate_tau_95_pct": 5.17,
+      "holdout_alarm_rate_tau_99_pct": 1.13,
+      "score_separation_ratio": 1.029,
+      "artifact_file": "ton_iot_modbus_autoencoder.pt"
+    },
+    "motion_light": {
+      "active_records": 182653,
+      "baseline_train": 127857,
+      "holdout_test": 54796,
+      "features": [
+        "motion_status",
+        "light_status"
+      ],
+      "fit_time_seconds": 11.54,
+      "calibrated_thresholds": {
+        "tau_90": 2.7e-05,
+        "tau_95": 2.7e-05,
+        "tau_99": 2.7e-05
+      },
+      "holdout_alarm_rate_tau_95_pct": 62.6,
+      "holdout_alarm_rate_tau_99_pct": 62.6,
+      "score_separation_ratio": 1.0,
+      "artifact_file": "ton_iot_motion_light_autoencoder.pt"
+    },
+    "thermostat": {
+      "active_records": 170721,
+      "baseline_train": 119504,
+      "holdout_test": 51217,
+      "features": [
+        "current_temperature",
+        "ac_state"
+      ],
+      "fit_time_seconds": 8.55,
+      "calibrated_thresholds": {
+        "tau_90": 0.02011,
+        "tau_95": 0.026688,
+        "tau_99": 0.065828
+      },
+      "holdout_alarm_rate_tau_95_pct": 4.81,
+      "holdout_alarm_rate_tau_99_pct": 0.88,
+      "score_separation_ratio": 0.9955,
+      "artifact_file": "ton_iot_thermostat_autoencoder.pt"
+    },
+    "weather": {
+      "active_records": 285632,
+      "baseline_train": 199942,
+      "holdout_test": 85690,
+      "features": [
+        "temperature",
+        "pressure",
+        "humidity"
+      ],
+      "fit_time_seconds": 9.3,
+      "calibrated_thresholds": {
+        "tau_90": 0.272143,
+        "tau_95": 0.366811,
+        "tau_99": 0.592156
+      },
+      "holdout_alarm_rate_tau_95_pct": 8.34,
+      "holdout_alarm_rate_tau_99_pct": 1.26,
+      "score_separation_ratio": 1.2175,
+      "artifact_file": "ton_iot_weather_autoencoder.pt"
+    }
+  }
+}

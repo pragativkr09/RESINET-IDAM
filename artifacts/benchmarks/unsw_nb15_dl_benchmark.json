@@ -1,0 +1,183 @@
+{
+  "pipeline": "UNSW-NB15 Deep Learning Benchmark (ResNetTabular + Zero-Day Autoencoder)",
+  "dataset_info": {
+    "d5_train_total": 175341,
+    "d5_normal_only_for_autoencoder": 56000,
+    "d8_original_rows": 82332,
+    "d8_decontaminated_rows": 73791,
+    "features_count": 42,
+    "random_seed": 42
+  },
+  "models": {
+    "ResNetTabularClassifier": {
+      "artifact_file": "unsw_nb15_resnet_tabular.pt",
+      "fit_time_seconds": 52.11,
+      "best_epoch": 10,
+      "d5_val_macro_f1": 0.934812,
+      "track_1_original_d8": {
+        "accuracy": 0.894658213088471,
+        "precision": 0.866480055983205,
+        "recall": 0.9559913526868438,
+        "f1": 0.9090375156009104,
+        "macro_f1": 0.8919583469344339,
+        "roc_auc": 0.9772060020843221,
+        "pr_auc": 0.9825195051268453,
+        "fpr": 0.1804864864864865,
+        "fnr": 0.04400864731315627,
+        "confusion_matrix": {
+          "tn": 30322,
+          "fp": 6678,
+          "fn": 1995,
+          "tp": 43337,
+          "matrix": [
+            [
+              30322,
+              6678
+            ],
+            [
+              1995,
+              43337
+            ]
+          ]
+        },
+        "inference_time_s": 0.2734
+      },
+      "track_2_decontaminated_d8": {
+        "accuracy": 0.8877505386835793,
+        "precision": 0.8519770827463136,
+        "recall": 0.9482790162820479,
+        "f1": 0.8975522875412797,
+        "macro_f1": 0.8867135341888863,
+        "roc_auc": 0.9732226703523028,
+        "pr_auc": 0.9766206805125203,
+        "fpr": 0.17743751407340688,
+        "fnr": 0.05172098371795207,
+        "confusion_matrix": {
+          "tn": 29224,
+          "fp": 6304,
+          "fn": 1979,
+          "tp": 36284,
+          "matrix": [
+            [
+              29224,
+              6304
+            ],
+            [
+              1979,
+              36284
+            ]
+          ]
+        },
+        "inference_time_s": 0.1842
+      },
+      "leakage_delta": {
+        "delta_accuracy": 0.006908,
+        "delta_precision": 0.014503,
+        "delta_recall": 0.007712,
+        "delta_f1": 0.011485,
+        "delta_macro_f1": 0.005245,
+        "delta_roc_auc": 0.003983,
+        "delta_pr_auc": 0.005899,
+        "delta_fpr": 0.003049,
+        "delta_fnr": -0.007712
+      }
+    },
+    "ZeroDayTabularAutoencoder": {
+      "artifact_file": "unsw_nb15_autoencoder_zeroday.pt",
+      "fit_time_seconds": 20.79,
+      "evaluation_protocol": "100% of Attack flows held out during training; trained strictly on D5 Normal flows.",
+      "calibrated_thresholds": {
+        "tau_90": 0.030573,
+        "tau_95": 0.049399,
+        "tau_99": 0.122815
+      },
+      "decontaminated_d8_threshold_evaluations": {
+        "tau_90": {
+          "accuracy": 0.8270656313100514,
+          "precision": 0.8642310329067642,
+          "recall": 0.7907116535556543,
+          "f1": 0.8258383262136453,
+          "macro_f1": 0.8270570430976719,
+          "roc_auc": 0.8790270905038695,
+          "pr_auc": 0.8902954198607287,
+          "fpr": 0.13378180589957217,
+          "fnr": 0.2092883464443457,
+          "confusion_matrix": {
+            "tn": 30775,
+            "fp": 4753,
+            "fn": 8008,
+            "tp": 30255,
+            "matrix": [
+              [
+                30775,
+                4753
+              ],
+              [
+                8008,
+                30255
+              ]
+            ]
+          },
+          "threshold": 0.030573
+        },
+        "tau_95": {
+          "accuracy": 0.8007209551300294,
+          "precision": 0.907352330889473,
+          "recall": 0.6857015916159214,
+          "f1": 0.7811071912353563,
+          "macro_f1": 0.7991080027915398,
+          "roc_auc": 0.8790270905038695,
+          "pr_auc": 0.8902954198607287,
+          "fpr": 0.0754053141184418,
+          "fnr": 0.31429840838407863,
+          "confusion_matrix": {
+            "tn": 32849,
+            "fp": 2679,
+            "fn": 12026,
+            "tp": 26237,
+            "matrix": [
+              [
+                32849,
+                2679
+              ],
+              [
+                12026,
+                26237
+              ]
+            ]
+          },
+          "threshold": 0.049399
+        },
+        "tau_99": {
+          "accuracy": 0.6701494762233877,
+          "precision": 0.9400164338537387,
+          "recall": 0.3886783576823563,
+          "f1": 0.5499593225353154,
+          "macro_f1": 0.6448164492203412,
+          "roc_auc": 0.8790270905038695,
+          "pr_auc": 0.8902954198607287,
+          "fpr": 0.026711326277865346,
+          "fnr": 0.6113216423176436,
+          "confusion_matrix": {
+            "tn": 34579,
+            "fp": 949,
+            "fn": 23391,
+            "tp": 14872,
+            "matrix": [
+              [
+                34579,
+                949
+              ],
+              [
+                23391,
+                14872
+              ]
+            ]
+          },
+          "threshold": 0.122815
+        }
+      },
+      "limitation": "UNSW-NB15 D5/D8 partitions omit attack_cat sub-labels, so this holdout evaluates unseen binary attack detection against a normal-only autoencoder baseline rather than per-family holdout."
+    }
+  }
+}

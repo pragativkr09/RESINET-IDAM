@@ -1,0 +1,250 @@
+export type SectionId =
+  | "protection"
+  | "monitoring"
+  | "zero-trust"
+  | "iam"
+  | "about";
+
+export interface UserProfile {
+  user_id: number;
+  username: string;
+  email: string;
+  full_name: string;
+  role_name: string;
+  department: string;
+  clearance_level: string;
+  trust_baseline: number;
+  is_active: boolean;
+  permissions: string[];
+  last_login_at: string | null;
+}
+
+export interface LoginResponse {
+  access_token: string;
+  token_type: string;
+  expires_at: string;
+  session_id: string;
+  user: UserProfile;
+}
+
+export interface HealthResponse {
+  status: string;
+  app_name: string;
+  environment: string;
+  database: {
+    connected: boolean;
+    engine: string;
+    version?: string;
+    database: string;
+    host: string;
+    port: number;
+    error?: string;
+  };
+  loaded_models: Record<string, boolean>;
+  datasets_available: Record<string, boolean>;
+}
+
+export interface FlowPredictionItem {
+  flow_id: string;
+  domain: string;
+  dataset_source: string;
+  detection_category: "KNOWN_ATTACK" | "UNKNOWN_ANOMALY" | "BENIGN";
+  predicted_class: string;
+  ground_truth_label: string | null;
+  confidence_score: number;
+  anomaly_score: number;
+  anomaly_threshold: number;
+  is_potential_zero_day: boolean;
+  threat_severity: string;
+  model_used: string;
+  notes: string | null;
+}
+
+export interface DetectionBatchResponse {
+  domain: string;
+  dataset_source: string;
+  total_flows: number;
+  benign_count: number;
+  known_attack_count: number;
+  unknown_anomaly_count: number;
+  potential_zero_day_count: number;
+  severity_breakdown: Record<string, number>;
+  class_breakdown: Record<string, number>;
+  scientific_disclaimer: string;
+  results: FlowPredictionItem[];
+}
+
+export interface AlertRecord {
+  alert_id: number;
+  timestamp: string;
+  flow_id: string;
+  domain: string;
+  dataset_source: string;
+  detection_engine: string;
+  detection_category: string;
+  predicted_class: string;
+  confidence_score: number;
+  anomaly_score: number;
+  anomaly_threshold: number;
+  is_potential_zero_day: boolean;
+  threat_severity: string;
+  dest_port: number;
+}
+
+export interface MonitoringRunResponse {
+  run_id: number;
+  created_at: string;
+  run_mode: string;
+  domain: string;
+  dataset_name: string;
+  batch_size: number;
+  records_processed: number;
+  known_attacks_count: number;
+  unknown_anomalies_count: number;
+  mean_anomaly_score: number;
+  drift_psi: number;
+  drift_status: string;
+  summary_notes: string;
+  feature_drift_top: { feature: string; psi: number }[];
+  timeline_points: {
+    window: string;
+    mean_anomaly_score: number;
+    anomaly_rate_pct: number;
+    attack_rate_pct: number;
+    threshold: number;
+  }[];
+}
+
+export interface AdaptiveUpdateRecord {
+  update_id: number;
+  created_at: string;
+  model_name: string;
+  dataset_name: string;
+  update_type: string;
+  candidate_samples: number;
+  accepted_samples: number;
+  rejected_poison_samples: number;
+  threshold_before: number;
+  threshold_after: number;
+  val_metric_before: number;
+  val_metric_after: number;
+  fpr_before: number;
+  fpr_after: number;
+  safeguard_status: string;
+  rationale: string;
+}
+
+export interface ZeroTrustPolicy {
+  policy_id: number;
+  policy_name: string;
+  resource_name: string;
+  action_name: string;
+  required_permission: string;
+  min_trust_score: number;
+  allowed_zones: string;
+  require_mfa: boolean;
+  is_enabled: boolean;
+  description: string;
+  created_at: string;
+}
+
+export interface AccessEvaluationResponse {
+  decision_id: number;
+  decision: "ALLOW" | "STEP_UP_REQUIRED" | "DENY";
+  computed_trust_score: number;
+  required_trust_score: number;
+  behavior_risk_penalty: number;
+  policy_name: string;
+  reason: string;
+  checks: { check: string; passed: boolean; detail: string }[];
+  evaluated_at: string;
+}
+
+export interface AccessDecisionRecord {
+  decision_id: number;
+  user_id: number | null;
+  username: string | null;
+  resource_name: string;
+  action_name: string;
+  network_zone: string;
+  device_posture_score: number;
+  behavior_risk_penalty: number;
+  computed_trust_score: number;
+  decision: string;
+  reason: string;
+  ip_source: string;
+  evaluated_at: string;
+}
+
+export interface UserSummary {
+  user_id: number;
+  username: string;
+  email: string;
+  full_name: string;
+  role_id: number;
+  role_name: string;
+  department: string;
+  clearance_level: string;
+  trust_baseline: number;
+  is_active: boolean;
+  failed_login_attempts: number;
+  last_login_at: string | null;
+  created_at: string;
+}
+
+export interface RoleSummary {
+  role_id: number;
+  role_name: string;
+  description: string;
+  privilege_tier: number;
+  permissions: string[];
+}
+
+export interface PermissionSummary {
+  permission_id: number;
+  permission_code: string;
+  resource_scope: string;
+  description: string;
+}
+
+export interface SessionInfo {
+  session_id: string;
+  user_id: number;
+  username: string;
+  role_name: string;
+  ip_address: string;
+  network_zone: string;
+  device_posture_score: number;
+  mfa_verified: boolean;
+  is_active: boolean;
+  issued_at: string;
+  expires_at: string;
+  last_verified_at: string;
+  revoked_at: string | null;
+}
+
+export interface AuditLogEntry {
+  log_id: number;
+  timestamp: string;
+  user_id: number | null;
+  username: string;
+  event_type: string;
+  user_action: string;
+  details: string | null;
+  status: string;
+  ip_source: string;
+}
+
+export interface AboutResponse {
+  project_title: string;
+  acronym_meaning: Record<string, string>;
+  overview: string;
+  problem_statement: string;
+  objectives: string[];
+  proposed_system: string;
+  architecture_layers: { layer: string; responsibility: string }[];
+  technology_stack: Record<string, string[]>;
+  methodology: { step: string; detail: string }[];
+  roles_of_pillars: Record<string, string>;
+  dataset_scope_and_limitations: string[];
+}
