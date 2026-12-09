@@ -7,7 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Ensure system CA certificates are available for TLS MySQL connections (e.g. Aiven / TiDB)
+# Ensure system CA certificates are available for TLS MySQL connections when required
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates && \
     rm -rf /var/lib/apt/lists/*

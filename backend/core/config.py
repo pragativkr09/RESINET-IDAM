@@ -59,8 +59,12 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _apply_cloud_mysql_fallbacks(self) -> "Settings":
-        # Parse MYSQL_URL (e.g. mysql://user:pass@host:port/dbname?ssl-mode=REQUIRED) if individual vars are unset
-        raw_url = self.MYSQL_URL.strip() or os.getenv("DATABASE_URL", "").strip()
+        # 1. Parse MYSQL_URL / MYSQL_PRIVATE_URL / DATABASE_URL if individual password is unset
+        raw_url = (
+            self.MYSQL_URL.strip()
+            or os.getenv("MYSQL_PRIVATE_URL", "").strip()
+            or os.getenv("DATABASE_URL", "").strip()
+        )
         if raw_url.startswith("mysql://") and not self.MYSQL_PASSWORD:
             parsed = urlparse(raw_url)
             if parsed.hostname:
@@ -76,6 +80,21 @@ class Settings(BaseSettings):
                 self.MYSQL_DATABASE = db_name
             if "ssl-mode=REQUIRED" in raw_url or "ssl=true" in raw_url.lower():
                 self.MYSQL_SSL_REQUIRED = True
+
+        # 2. Support Railway native MYSQLHOST/MYSQLPORT/MYSQLDATABASE/MYSQLUSER/MYSQLPASSWORD
+        if not self.MYSQL_PASSWORD and os.getenv("MYSQLPASSWORD"):
+            self.MYSQL_PASSWORD = os.getenv("MYSQLPASSWORD", "")
+        if self.MYSQL_HOST == "127.0.0.1" and os.getenv("MYSQLHOST"):
+            self.MYSQL_HOST = os.getenv("MYSQLHOST", "127.0.0.1")
+        if self.MYSQL_PORT == 3306 and os.getenv("MYSQLPORT"):
+            try:
+                self.MYSQL_PORT = int(os.getenv("MYSQLPORT", "3306"))
+            except ValueError:
+                pass
+        if self.MYSQL_DATABASE == "resinet_db" and os.getenv("MYSQLDATABASE"):
+            self.MYSQL_DATABASE = os.getenv("MYSQLDATABASE", "resinet_db")
+        if self.MYSQL_USER == "resinet_app" and os.getenv("MYSQLUSER"):
+            self.MYSQL_USER = os.getenv("MYSQLUSER", "resinet_app")
         return self
 
     @property
