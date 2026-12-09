@@ -4,6 +4,8 @@ Strictly uses MySQL via mysql-connector-python. Never falls back to SQLite.
 """
 
 from contextlib import contextmanager
+import os
+from pathlib import Path
 from typing import Any, Dict, Generator, List, Optional, Tuple
 import mysql.connector
 from mysql.connector import pooling, Error as MySQLError
@@ -37,6 +39,21 @@ class MySQLDatabase:
                 pool_kwargs["ssl_verify_cert"] = True
             elif settings.MYSQL_SSL_REQUIRED:
                 pool_kwargs["ssl_disabled"] = False
+                for candidate in ("/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/cert.pem"):
+                    if Path(candidate).exists():
+                        pool_kwargs["ssl_ca"] = candidate
+                        pool_kwargs["ssl_verify_cert"] = True
+                        break
+                else:
+                    try:
+                        import certifi
+
+                        ca_file = certifi.where()
+                        if os.path.exists(ca_file):
+                            pool_kwargs["ssl_ca"] = ca_file
+                            pool_kwargs["ssl_verify_cert"] = True
+                    except Exception:
+                        pass
             self._pool = pooling.MySQLConnectionPool(**pool_kwargs)
         return self._pool
 

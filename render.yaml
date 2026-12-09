@@ -28,7 +28,7 @@ services:
       - key: MYSQL_DATABASE
         value: resinet_db
       - key: MYSQL_USER
-        value: resinet_app
+        sync: false
       - key: MYSQL_PASSWORD
         sync: false
       - key: MYSQL_SSL_REQUIRED
