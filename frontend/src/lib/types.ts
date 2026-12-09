@@ -2,7 +2,8 @@ export type SectionId =
   | "protection"
   | "monitoring"
   | "zero-trust"
-  | "iam";
+  | "iam"
+  | "about";
 
 export interface UserProfile {
   user_id: number;
@@ -115,9 +116,11 @@ export interface FlowPredictionItem {
   recommended_action?: string | null;
   top_contributing_features?: FeatureContribution[];
   record_features?: Record<string, string | number | boolean | null> | null;
+  record_values?: (string | number | boolean | null)[] | null;
 }
 
 export interface DetectionBatchResponse {
+  report_id?: string | null;
   domain: string;
   dataset_source: string;
   filename?: string | null;
@@ -133,6 +136,8 @@ export interface DetectionBatchResponse {
   severity_breakdown: Record<string, number>;
   class_breakdown: Record<string, number>;
   scientific_disclaimer: string;
+  feature_names?: string[];
+  skipped_reasons?: string[];
   dataset_profile?: DatasetProfile | null;
   batch_explanation?: BatchExplanation | null;
   recommended_actions?: string[];

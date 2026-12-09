@@ -1,3 +1,4 @@
+import json
 from typing import Any, Dict, List
 from fastapi import APIRouter, Depends
 
@@ -38,16 +39,55 @@ def simulate_stream(
     )
 
 
+def _unpack_run_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    raw_notes = row.get("summary_notes") or ""
+    clean_note = raw_notes
+    feat_top: List[Dict[str, Any]] = []
+    timeline_pts: List[Dict[str, Any]] = []
+    if isinstance(raw_notes, str) and raw_notes.lstrip().startswith("{"):
+        try:
+            parsed = json.loads(raw_notes)
+            if isinstance(parsed, dict):
+                clean_note = str(parsed.get("note") or "")
+                feat_top = list(parsed.get("feature_drift_top") or [])
+                timeline_pts = list(parsed.get("timeline_points") or [])
+        except Exception:
+            pass
+    return {
+        **row,
+        "summary_notes": clean_note,
+        "feature_drift_top": feat_top,
+        "timeline_points": timeline_pts,
+    }
+
+
 @router.get("/history")
 def get_monitoring_history(limit: int = 30, auth_ctx: Dict[str, Any] = Depends(require_permission("monitoring:view"))):
-    runs = db.fetch_all(
+    raw_runs = db.fetch_all(
         "SELECT * FROM monitoring_runs ORDER BY run_id DESC LIMIT %s",
         (max(1, min(100, limit)),),
     )
+    unpacked_runs = [_unpack_run_row(r) for r in raw_runs]
+    runs_summary = [
+        {k: v for k, v in r.items() if k not in ("feature_drift_top", "timeline_points")}
+        for r in unpacked_runs
+    ]
+    latest_detail = unpacked_runs[0] if unpacked_runs else None
+
     updates = db.fetch_all(
         "SELECT * FROM adaptive_model_updates ORDER BY update_id DESC LIMIT %s",
         (max(1, min(100, limit)),),
     )
+    run_totals = db.fetch_one("SELECT COUNT(*) AS cnt FROM monitoring_runs") or {}
+    upd_totals = db.fetch_one(
+        """
+        SELECT
+            COUNT(*) AS total_updates,
+            SUM(CASE WHEN safeguard_status = 'APPROVED' THEN 1 ELSE 0 END) AS approved_updates,
+            SUM(CASE WHEN safeguard_status IN ('REJECTED_POISONING', 'REJECTED_REGRESSION') THEN 1 ELSE 0 END) AS blocked_updates
+        FROM adaptive_model_updates
+        """
+    ) or {}
 
     unsw_ae = ml_registry.get_unsw_autoencoder()
     modbus_models = ml_registry.get_ton_iot_models("modbus")
@@ -60,8 +100,13 @@ def get_monitoring_history(limit: int = 30, auth_ctx: Dict[str, Any] = Depends(r
     )
 
     return {
-        "monitoring_runs": runs,
+        "monitoring_runs": runs_summary,
+        "latest_run_detail": latest_detail,
         "adaptive_updates": updates,
+        "total_runs_count": int(run_totals.get("cnt") or 0),
+        "total_updates_count": int(upd_totals.get("total_updates") or 0),
+        "approved_updates_count": int(upd_totals.get("approved_updates") or 0),
+        "blocked_updates_count": int(upd_totals.get("blocked_updates") or 0),
         "active_thresholds": {
             "unsw_nb15_tau95": {
                 "baseline": round(unsw_base, 6),

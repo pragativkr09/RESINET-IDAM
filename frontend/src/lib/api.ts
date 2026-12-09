@@ -1,5 +1,23 @@
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000";
+const ENV_API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "")
+  .trim()
+  .replace(/\/+$/, "");
+
+function resolveApiBase(): string {
+  if (ENV_API_BASE) {
+    return ENV_API_BASE;
+  }
+  if (typeof window !== "undefined") {
+    const host = window.location.hostname;
+    if (host === "localhost" || host === "127.0.0.1") {
+      return "http://127.0.0.1:8000";
+    }
+    throw new ApiError(
+      "NEXT_PUBLIC_API_BASE_URL is not configured for production deployment.",
+      500
+    );
+  }
+  return "";
+}
 
 export class ApiError extends Error {
   status: number;
@@ -14,6 +32,7 @@ export async function apiRequest<T>(
   options: RequestInit = {},
   token?: string | null
 ): Promise<T> {
+  const apiBase = resolveApiBase();
   const headers = new Headers(options.headers || {});
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
@@ -22,7 +41,7 @@ export async function apiRequest<T>(
     headers.set("Content-Type", "application/json");
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(`${apiBase}${path}`, {
     ...options,
     headers,
     cache: "no-store",

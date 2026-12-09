@@ -69,5 +69,12 @@ def root():
         "service": settings.APP_NAME,
         "version": "2.0.0",
         "docs": "/docs",
-        "health": "/api/system/health",
+        "redoc": "/redoc",
+        "health": "/health",
+        "system_health": "/api/system/health",
     }
+
+
+@app.get("/health", tags=["System & About"])
+def health():
+    return system.health_check()

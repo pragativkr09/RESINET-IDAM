@@ -3,11 +3,12 @@ RESINET-IDAM: Backend Configuration Module
 Loads environment variables via Pydantic Settings without hardcoded secrets.
 """
 
+import os
 from pathlib import Path
 from typing import List
 import secrets
 import warnings
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -47,13 +48,39 @@ class Settings(BaseSettings):
     ARTIFACTS_DIR: Path = PROJECT_ROOT / "artifacts"
     MODELS_DIR: Path = PROJECT_ROOT / "artifacts" / "models"
     BENCHMARKS_DIR: Path = PROJECT_ROOT / "artifacts" / "benchmarks"
+    RUNTIME_CACHE_DIR: str = ""
     PROCESSED_DIR: Path = PROJECT_ROOT / "processed"
     REPORTS_DIR: Path = PROJECT_ROOT / "reports"
     DICTIONARIES_DIR: Path = PROJECT_ROOT / "dictionaries"
 
+    @model_validator(mode="after")
+    def _apply_railway_mysql_fallbacks(self) -> "Settings":
+        # Allow Railway native MYSQLHOST/MYSQLPORT/MYSQLDATABASE/MYSQLUSER/MYSQLPASSWORD
+        # when explicit MYSQL_* variables are left at local defaults.
+        if not self.MYSQL_PASSWORD and os.getenv("MYSQLPASSWORD"):
+            self.MYSQL_PASSWORD = os.getenv("MYSQLPASSWORD", "")
+        if self.MYSQL_HOST == "127.0.0.1" and os.getenv("MYSQLHOST"):
+            self.MYSQL_HOST = os.getenv("MYSQLHOST", "127.0.0.1")
+        if self.MYSQL_PORT == 3306 and os.getenv("MYSQLPORT"):
+            try:
+                self.MYSQL_PORT = int(os.getenv("MYSQLPORT", "3306"))
+            except ValueError:
+                pass
+        if self.MYSQL_DATABASE == "resinet_db" and os.getenv("MYSQLDATABASE"):
+            self.MYSQL_DATABASE = os.getenv("MYSQLDATABASE", "resinet_db")
+        if self.MYSQL_USER == "resinet_app" and os.getenv("MYSQLUSER"):
+            self.MYSQL_USER = os.getenv("MYSQLUSER", "resinet_app")
+        return self
+
+    @property
+    def runtime_cache_dir(self) -> Path:
+        if self.RUNTIME_CACHE_DIR.strip():
+            return Path(self.RUNTIME_CACHE_DIR.strip()).expanduser().resolve()
+        return self.ARTIFACTS_DIR / "runtime_cache"
+
     @property
     def cors_origin_list(self) -> List[str]:
-        return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        return [o.strip().rstrip("/") for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
     def get_jwt_secret(self) -> str:
         if self.JWT_SECRET_KEY and self.JWT_SECRET_KEY != "CHANGE_ME_GENERATE_RANDOM_SECRET":

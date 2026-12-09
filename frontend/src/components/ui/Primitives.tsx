@@ -11,7 +11,7 @@ export function Panel({
 }) {
   return (
     <section
-      className={`rounded-xl border border-[#DCE4ED] bg-[#FFFFFF] shadow-panel ${className}`}
+      className={`rounded-xl border border-slate-800/80 bg-[#0f1624] shadow-panel transition-colors ${className}`}
     >
       {children}
     </section>
@@ -28,35 +28,89 @@ export function PanelHeader({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#DCE4ED] px-5 py-4">
+    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800/70 px-5 py-4">
       <div>
-        <h3 className="text-base font-semibold tracking-tight text-[#172B43]">{title}</h3>
-        {subtitle && <p className="mt-0.5 text-xs text-[#64748B]">{subtitle}</p>}
+        <h3 className="text-sm font-semibold tracking-tight text-slate-100">{title}</h3>
+        {subtitle && <p className="mt-0.5 text-xs text-slate-400">{subtitle}</p>}
       </div>
       {action && <div className="shrink-0">{action}</div>}
     </div>
   );
 }
 
+export function StatCard({
+  label,
+  value,
+  hint,
+  tone = "neutral",
+  icon,
+}: {
+  label: string;
+  value: React.ReactNode;
+  hint?: string;
+  tone?: "neutral" | "blue" | "teal" | "emerald" | "amber" | "rose";
+  icon?: React.ReactNode;
+}) {
+  const toneClasses: Record<string, string> = {
+    neutral: "text-slate-100",
+    blue: "text-blue-400",
+    teal: "text-teal-400",
+    emerald: "text-emerald-400",
+    amber: "text-amber-400",
+    rose: "text-rose-400",
+  };
+
+  return (
+    <div className="rounded-xl border border-slate-800/80 bg-[#0f1624] p-4 shadow-panel">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+          {label}
+        </span>
+        {icon && <span className="text-slate-500">{icon}</span>}
+      </div>
+      <div className={`mt-2 font-mono text-2xl font-semibold tabular-nums ${toneClasses[tone]}`}>
+        {value}
+      </div>
+      {hint && <div className="mt-1 text-[11px] text-slate-500">{hint}</div>}
+    </div>
+  );
+}
+
 export type SemanticTone = "safe" | "warn" | "critical" | "navy" | "muted";
+export type BadgeVariant = "slate" | "blue" | "teal" | "emerald" | "amber" | "rose";
 
 export function StatusBadge({
   label,
-  tone = "muted",
+  variant,
+  tone,
 }: {
   label: string;
+  variant?: BadgeVariant;
   tone?: SemanticTone;
 }) {
-  const styles: Record<SemanticTone, string> = {
-    safe: "border-[#24845A]/30 bg-[#EBF7F1] text-[#1D6B49]",
-    warn: "border-[#D99524]/35 bg-[#FDF6E9] text-[#A36D12]",
-    critical: "border-[#D9534F]/35 bg-[#FDF0F0] text-[#B53935]",
-    navy: "border-[#142B4A]/25 bg-[#EAF1F8] text-[#142B4A]",
-    muted: "border-[#DCE4ED] bg-[#F5F7FA] text-[#64748B]",
+  const mappedVariant: BadgeVariant =
+    variant ||
+    (tone === "safe"
+      ? "emerald"
+      : tone === "warn"
+      ? "amber"
+      : tone === "critical"
+      ? "rose"
+      : tone === "navy"
+      ? "blue"
+      : "slate");
+
+  const styles: Record<BadgeVariant, string> = {
+    slate: "border-slate-700/80 bg-slate-800/70 text-slate-300",
+    blue: "border-blue-500/30 bg-blue-500/10 text-blue-300",
+    teal: "border-teal-500/30 bg-teal-500/10 text-teal-300",
+    emerald: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
+    amber: "border-amber-500/30 bg-amber-500/10 text-amber-300",
+    rose: "border-rose-500/30 bg-rose-500/10 text-rose-300",
   };
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-0.5 text-xs font-medium ${styles[tone]}`}
+      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium ${styles[mappedVariant]}`}
     >
       {label}
     </span>
@@ -75,14 +129,14 @@ export function StatusBanner({
   action?: React.ReactNode;
 }) {
   const styles = {
-    safe: "border-[#24845A]/35 bg-[#EBF7F1] text-[#172B43]",
-    warn: "border-[#D99524]/40 bg-[#FDF6E9] text-[#172B43]",
-    critical: "border-[#D9534F]/40 bg-[#FDF0F0] text-[#172B43]",
+    safe: "border-emerald-500/30 bg-emerald-500/10 text-slate-100",
+    warn: "border-amber-500/35 bg-amber-500/10 text-slate-100",
+    critical: "border-rose-500/40 bg-rose-500/10 text-slate-100",
   };
   const dot = {
-    safe: "bg-[#24845A]",
-    warn: "bg-[#D99524]",
-    critical: "bg-[#D9534F]",
+    safe: "bg-emerald-400",
+    warn: "bg-amber-400",
+    critical: "bg-rose-400",
   };
 
   return (
@@ -90,10 +144,10 @@ export function StatusBanner({
       className={`rounded-xl border px-5 py-4 flex flex-wrap items-center justify-between gap-4 shadow-panel ${styles[tone]}`}
     >
       <div className="flex items-start gap-3">
-        <span className={`mt-1.5 h-3 w-3 shrink-0 rounded-full ${dot[tone]}`} />
+        <span className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${dot[tone]}`} />
         <div>
-          <div className="text-base font-semibold text-[#172B43]">{title}</div>
-          <p className="mt-0.5 text-sm text-[#475569]">{message}</p>
+          <div className="text-sm font-semibold text-slate-50">{title}</div>
+          {message && <p className="mt-0.5 text-xs text-slate-300">{message}</p>}
         </div>
       </div>
       {action && <div className="shrink-0">{action}</div>}
@@ -102,19 +156,34 @@ export function StatusBanner({
 }
 
 export function SectionIntro({
+  eyebrow,
   title,
   description,
   rightSlot,
 }: {
+  eyebrow?: string;
   title: string;
-  description: string;
+  description?: string;
   rightSlot?: React.ReactNode;
 }) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-4 pb-1">
       <div>
-        <h2 className="text-2xl font-semibold tracking-tight text-[#142B4A]">{title}</h2>
-        <p className="mt-1 max-w-2xl text-sm text-[#64748B]">{description}</p>
+        {eyebrow && (
+          <div className="text-[11px] font-semibold uppercase tracking-widest text-teal-400">
+            {eyebrow}
+          </div>
+        )}
+        <h2
+          className={`${
+            eyebrow ? "mt-1" : ""
+          } text-2xl font-bold tracking-tight text-slate-50`}
+        >
+          {title}
+        </h2>
+        {description && (
+          <p className="mt-1 max-w-3xl text-sm text-slate-400">{description}</p>
+        )}
       </div>
       {rightSlot && <div className="shrink-0">{rightSlot}</div>}
     </div>

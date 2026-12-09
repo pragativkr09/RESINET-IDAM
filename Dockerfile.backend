@@ -1,0 +1,30 @@
+# RESINET-IDAM Backend Container (FastAPI + PyTorch CPU + Scikit-learn + MySQL)
+FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /app
+
+# Install CPU-only PyTorch wheels first to avoid downloading multi-GB CUDA toolkits
+COPY backend/requirements.txt ./backend/requirements.txt
+RUN pip install --upgrade pip && \
+    pip install --no-cache-dir "torch>=2.5.0" --index-url https://download.pytorch.org/whl/cpu && \
+    pip install --no-cache-dir -r backend/requirements.txt
+
+# Copy backend application, shared ML pipelines, pre-trained models, and processed partitions
+COPY backend ./backend
+COPY src ./src
+COPY artifacts/models ./artifacts/models
+COPY artifacts/benchmarks ./artifacts/benchmarks
+COPY processed ./processed
+COPY dictionaries ./dictionaries
+COPY reports ./reports
+
+# Persistent runtime cache mount point (mount Railway Volume here: /app/artifacts/runtime_cache)
+RUN mkdir -p /app/artifacts/runtime_cache/reports
+
+EXPOSE 8000
+
+CMD ["sh", "-c", "uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1 --proxy-headers --forwarded-allow-ips='*'"]

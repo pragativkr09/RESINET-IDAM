@@ -10,6 +10,7 @@ Implements:
 """
 
 from typing import Any, Dict, List, Optional
+import json
 import numpy as np
 import pandas as pd
 import torch
@@ -164,6 +165,11 @@ def run_simulated_monitoring_stream(
         + (", synthetic drift stress-test ON" if inject_synthetic_drift_test else "")
         + "). Not live NIC packet capture."
     )
+    persisted_payload = json.dumps({
+        "note": notes,
+        "feature_drift_top": feat_drifts[:6],
+        "timeline_points": timeline,
+    })
 
     run_id = db.execute(
         """
@@ -172,7 +178,7 @@ def run_simulated_monitoring_stream(
              unknown_anomalies_count, mean_anomaly_score, drift_psi, drift_status, summary_notes, executed_by)
         VALUES ('SIMULATED_STREAM', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
-        (domain, dataset, batch_size, len(df_batch), known_attacks, unknown_anoms, round(mean_score, 6), score_psi, drift_status, notes, user_id),
+        (domain, dataset, batch_size, len(df_batch), known_attacks, unknown_anoms, round(mean_score, 6), score_psi, drift_status, persisted_payload, user_id),
     )
 
     log_audit_event("ADAPTIVE_MONITORING", f"Simulated stream run #{run_id} on {dataset}", f"PSI={score_psi}, status={drift_status}", "WARNING" if drift_status != "NORMAL" else "SUCCESS", user_id, username, ip_source)
@@ -180,6 +186,7 @@ def run_simulated_monitoring_stream(
     row = db.fetch_one("SELECT * FROM monitoring_runs WHERE run_id = %s", (run_id,))
     return {
         **row,
+        "summary_notes": notes,
         "feature_drift_top": feat_drifts[:6],
         "timeline_points": timeline,
     }

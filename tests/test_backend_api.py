@@ -72,6 +72,10 @@ def test_ml_and_dl_artifacts_load_and_infer():
 
 def test_public_system_endpoints():
     with TestClient(app) as client:
+        r_root_health = client.get("/health")
+        assert r_root_health.status_code == 200
+        assert r_root_health.json()["app_name"] == "RESINET-IDAM"
+
         r_health = client.get("/api/system/health")
         assert r_health.status_code == 200
         data = r_health.json()
@@ -591,7 +595,7 @@ def test_dynamic_csv_upload_all_it_ot_schemas_and_validation():
             assert bdev["results"][-1]["row_number"] == row_n
             assert len(bdev["results"][0]["top_contributing_features"]) >= 2
 
-        # Verify 2,000-row partial processing cap and duplicate/skipped counts cleanly
+        # Verify large CSV (> 2,000 rows) processes ALL valid records without arbitrary truncation
         w_df = ml_registry.get_ton_iot_data("weather")[["temperature", "pressure", "humidity"]].iloc[:2050]
         w_large_csv = w_df.to_csv(index=False).encode("utf-8")
         rlarge = client.post(
@@ -602,11 +606,47 @@ def test_dynamic_csv_upload_all_it_ot_schemas_and_validation():
         )
         assert rlarge.status_code == 200, rlarge.text
         blarge = rlarge.json()
-        assert blarge["total_flows"] == 2000
-        assert blarge["processing_status"] == "COMPLETED_FIRST_2000_OF_2050_ROWS"
+        assert blarge["total_flows"] == 2050
+        assert blarge["processing_status"] == "COMPLETED"
         assert blarge["dataset_profile"]["total_rows_in_file"] == 2050
-        assert blarge["dataset_profile"]["records_analyzed"] == 2000
-        assert blarge["dataset_profile"]["records_skipped"] == 50
+        assert blarge["dataset_profile"]["records_analyzed"] == 2050
+        assert blarge["dataset_profile"]["records_skipped"] == 0
+        assert len(blarge["results"]) == 2050
+        assert blarge["results"][-1]["row_number"] == 2050
+        assert len(blarge["feature_names"]) == 3
+        assert len(blarge["results"][0]["record_values"]) == 3
+
+        # Verify ALL alerts filter returns both IT and OT records when both exist
+        all_alerts = client.get("/api/detection/alerts?limit=40&domain=ALL", headers=headers)
+        assert all_alerts.status_code == 200
+        alert_domains = {a["domain"] for a in all_alerts.json()}
+        assert "IT" in alert_domains and "OT" in alert_domains
+        it_alerts = client.get("/api/detection/alerts?limit=20&domain=IT", headers=headers).json()
+        assert all(a["domain"] == "IT" for a in it_alerts)
+        ot_alerts = client.get("/api/detection/alerts?limit=20&domain=OT", headers=headers).json()
+        assert all(a["domain"] == "OT" for a in ot_alerts)
+
+        # Verify monitoring history returns true DB counts
+        mon_hist = client.get("/api/monitoring/history?limit=5", headers=headers)
+        assert mon_hist.status_code == 200
+        assert "total_runs_count" in mon_hist.json()
+        assert "approved_updates_count" in mon_hist.json()
+        assert "blocked_updates_count" in mon_hist.json()
+
+        # Verify mixed valid + invalid row preserves original row numbers and reports skipped reasons
+        mixed_csv = b"temperature,pressure,humidity\n22.5,1.0,60.0\n23.0,,61.0\n24.0,1.01,62.0\n25.0,1.02,63.0\n"
+        rmixed = client.post(
+            "/api/detection/upload-csv",
+            headers=headers,
+            files={"file": ("mixed_weather.csv", io.BytesIO(mixed_csv), "text/csv")},
+            data={"dataset_type": "auto"},
+        )
+        assert rmixed.status_code == 200, rmixed.text
+        bmixed = rmixed.json()
+        assert bmixed["total_flows"] == 3
+        assert bmixed["dataset_profile"]["records_skipped"] == 1
+        assert [r["row_number"] for r in bmixed["results"]] == [1, 3, 4]
+        assert len(bmixed["skipped_reasons"]) == 1
 
         # 5. Invalid, empty, NaN, Inf, unsupported, and ambiguous CSVs return clean 4xx errors
         assert client.post(
@@ -650,5 +690,121 @@ def test_dynamic_csv_upload_all_it_ot_schemas_and_validation():
             files={"file": ("ambiguous.csv", io.BytesIO(b"temperature,pressure,humidity,latitude,longitude\n22.5,1.0,60.0,10.0,20.0\n"), "text/csv")},
             data={"dataset_type": "auto"},
         ).status_code == 422
+
+        assert client.post("/api/auth/logout", headers=headers).status_code == 200
+
+
+@pytest.mark.skipif(not db.check_health().get("connected"), reason="MySQL resinet_db not yet initialized/configured in .env")
+def test_state_persistence_separated_stats_and_docs():
+    admin_user = settings.BOOTSTRAP_ADMIN_USERNAME
+    admin_pass = settings.BOOTSTRAP_ADMIN_PASSWORD
+    if not admin_pass or admin_pass == "CHANGE_ME_INITIAL_ADMIN_PASSWORD":
+        pytest.skip("BOOTSTRAP_ADMIN_PASSWORD not set in .env for live persistence test.")
+
+    with TestClient(app) as client:
+        assert client.get("/docs").status_code == 200
+        assert client.get("/redoc").status_code == 200
+
+        login_res = client.post(
+            "/api/auth/login",
+            json={"username": admin_user, "password": admin_pass, "network_zone": "CORPORATE_IT"},
+        )
+        assert login_res.status_code == 200
+        headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
+        # Explicit IT & OT benchmark runs persist and return identical state on repeated reads
+        r_it = client.post(
+            "/api/detection/analyze",
+            headers=headers,
+            json={"dataset": "unsw_nb15", "sample_size": 25, "anomaly_threshold_percentile": "tau_95"},
+        )
+        assert r_it.status_code == 200, r_it.text
+        r_ot = client.post(
+            "/api/detection/analyze",
+            headers=headers,
+            json={"dataset": "ot_ics", "sample_size": 25, "anomaly_threshold_percentile": "tau_95"},
+        )
+        assert r_ot.status_code == 200, r_ot.text
+
+        s1 = client.get("/api/detection/stats", headers=headers)
+        assert s1.status_code == 200
+        summary = s1.json()["alert_summary"]
+        assert "it_critical_count" in summary and "ot_critical_count" in summary
+        assert int(summary["critical_count"]) == int(summary["it_critical_count"]) + int(summary["ot_critical_count"])
+
+        l1 = client.get("/api/detection/latest", headers=headers)
+        l2 = client.get("/api/detection/latest", headers=headers)
+        assert l1.status_code == 200 and l2.status_code == 200
+        assert l1.json() == l2.json()
+        assert l1.json()["latest_it_benchmark"]["total_flows"] == r_it.json()["total_flows"]
+        assert l1.json()["latest_ot_benchmark"]["total_flows"] == r_ot.json()["total_flows"]
+        assert l1.json()["active_key"] == "ot_benchmark"
+
+        # Persisted benchmark & upload reports retrieve genuine records by report_id
+        it_rpt_id = r_it.json()["report_id"]
+        ot_rpt_id = r_ot.json()["report_id"]
+        assert it_rpt_id and ot_rpt_id
+        rpt_it = client.get(f"/api/detection/reports/{it_rpt_id}", headers=headers)
+        rpt_ot = client.get(f"/api/detection/reports/{ot_rpt_id}", headers=headers)
+        assert rpt_it.status_code == 200 and rpt_ot.status_code == 200
+        assert rpt_it.json()["domain"] == "IT" and rpt_ot.json()["domain"] == "OT"
+        assert rpt_it.json()["results"][0]["row_number"] == 1
+        assert rpt_it.json()["results"][0]["explanation"]
+        assert rpt_it.json()["results"][0]["recommended_action"]
+
+        # IT CSV + OT CSV report lookup via report_id
+        import io
+        from src.data.loaders import UNSWLoader
+        _, _, df_dec = ml_registry.get_unsw_data()
+        unsw_cols = UNSWLoader.get_feature_columns(df_dec)
+        it_csv = df_dec[unsw_cols].sample(n=6, random_state=3).to_csv(index=False).encode("utf-8")
+        up_it = client.post(
+            "/api/detection/upload-csv",
+            headers=headers,
+            files={"file": ("report_check_it.csv", io.BytesIO(it_csv), "text/csv")},
+            data={"dataset_type": "auto", "threshold_percentile": "tau_95"},
+        )
+        assert up_it.status_code == 200
+        up_it_id = up_it.json()["report_id"]
+        fetched_up_it = client.get(f"/api/detection/reports/{up_it_id}", headers=headers)
+        assert fetched_up_it.status_code == 200
+        assert fetched_up_it.json()["filename"] == "report_check_it.csv"
+        assert len(fetched_up_it.json()["results"]) == 6
+
+        ot_csv = b"temperature,pressure,humidity\n21.0,1.0,55.0\n92.0,9.5,3.0\n"
+        up_ot = client.post(
+            "/api/detection/upload-csv",
+            headers=headers,
+            files={"file": ("report_check_ot.csv", io.BytesIO(ot_csv), "text/csv")},
+            data={"dataset_type": "auto", "threshold_percentile": "tau_95"},
+        )
+        assert up_ot.status_code == 200
+        up_ot_id = up_ot.json()["report_id"]
+        fetched_up_ot = client.get(f"/api/detection/reports/{up_ot_id}", headers=headers)
+        assert fetched_up_ot.status_code == 200
+        assert fetched_up_ot.json()["filename"] == "report_check_ot.csv"
+        assert fetched_up_ot.json()["domain"] == "OT"
+        assert [r["row_number"] for r in fetched_up_ot.json()["results"]] == [1, 2]
+
+        assert client.get("/api/detection/reports/nonexistent-report-id", headers=headers).status_code == 404
+
+        # Monitoring run persists sub-window timeline & top drift features without re-running on GET
+        m_run = client.post(
+            "/api/monitoring/simulate-stream",
+            headers=headers,
+            json={"batch_index": 0, "batch_size": 100},
+        )
+        assert m_run.status_code == 200, m_run.text
+        m_payload = m_run.json()
+
+        h1 = client.get("/api/monitoring/history?limit=15", headers=headers)
+        h2 = client.get("/api/monitoring/history?limit=15", headers=headers)
+        assert h1.status_code == 200 and h2.status_code == 200
+        assert h1.json() == h2.json()
+        detail = h1.json()["latest_run_detail"]
+        assert detail is not None
+        assert detail["timeline_points"] == m_payload["timeline_points"]
+        assert detail["feature_drift_top"] == m_payload["feature_drift_top"]
+        assert not detail["summary_notes"].strip().startswith("{")
 
         assert client.post("/api/auth/logout", headers=headers).status_code == 200

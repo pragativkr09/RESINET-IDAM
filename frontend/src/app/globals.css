@@ -3,12 +3,12 @@
 @tailwind utilities;
 
 :root {
-  color-scheme: light;
+  color-scheme: dark;
 }
 
 body {
-  background-color: #F5F7FA;
-  color: #172B43;
+  background-color: #090d16;
+  color: #e2e8f0;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
@@ -16,18 +16,18 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Clean enterprise scrollbar */
+/* Refined enterprise scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #F5F7FA;
+  background: #090d16;
 }
 ::-webkit-scrollbar-thumb {
-  background: #CBD5E1;
+  background: #1e293b;
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94A3B8;
+  background: #334155;
 }

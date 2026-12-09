@@ -1,15 +1,21 @@
 """
 RESINET-IDAM: IT-OT Hybrid Intrusion Detection Service
 Performs real ML & PyTorch Deep Learning inference across IT and OT pipelines,
-computing authentic per-file statistics and per-record model explanations.
+processing all valid CSV rows with batched inference and per-record explanations.
 """
 
-from typing import Any, Dict, List, Optional
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import re
+from typing import Any, Dict, List, Optional, Tuple
+import uuid
 import numpy as np
 import pandas as pd
 import torch
 from fastapi import HTTPException
 
+from backend.core.config import settings
 from backend.db.connection import db
 from backend.services.iam_service import log_audit_event
 from backend.services.ml_registry import ml_registry
@@ -18,10 +24,148 @@ from src.data.loaders import UNSWLoader
 from src.pipelines.train_ot_ton_iot import DEVICE_ENCODERS, META_COLS
 
 
+_RUNTIME_CACHE_DIR = settings.runtime_cache_dir
+_LATEST_DETECTION_FILE = _RUNTIME_CACHE_DIR / "latest_detection_state.json"
+_REPORTS_CACHE_DIR = _RUNTIME_CACHE_DIR / "reports"
+_MAX_CACHED_REPORTS = 25
+_REPORT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,80}$")
+
+
+def _read_latest_state_raw() -> Dict[str, Any]:
+    if not _LATEST_DETECTION_FILE.exists():
+        return {
+            "latest_upload": None,
+            "latest_it_benchmark": None,
+            "latest_ot_benchmark": None,
+            "active_key": None,
+            "upload_history": [],
+        }
+    try:
+        data = json.loads(_LATEST_DETECTION_FILE.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return {
+                "latest_upload": data.get("latest_upload"),
+                "latest_it_benchmark": data.get("latest_it_benchmark"),
+                "latest_ot_benchmark": data.get("latest_ot_benchmark"),
+                "active_key": data.get("active_key"),
+                "upload_history": list(data.get("upload_history") or []),
+            }
+    except Exception:
+        pass
+    return {
+        "latest_upload": None,
+        "latest_it_benchmark": None,
+        "latest_ot_benchmark": None,
+        "active_key": None,
+        "upload_history": [],
+    }
+
+
+def _write_latest_state_raw(state: Dict[str, Any]) -> None:
+    try:
+        _RUNTIME_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp_path = _LATEST_DETECTION_FILE.with_suffix(".tmp")
+        tmp_path.write_text(json.dumps(state), encoding="utf-8")
+        tmp_path.replace(_LATEST_DETECTION_FILE)
+    except Exception:
+        pass
+
+
+def _write_report_snapshot(report_id: str, result: Dict[str, Any]) -> None:
+    try:
+        _REPORTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        target = _REPORTS_CACHE_DIR / f"{report_id}.json"
+        tmp_path = _REPORTS_CACHE_DIR / f"{report_id}.tmp"
+        tmp_path.write_text(json.dumps(result), encoding="utf-8")
+        tmp_path.replace(target)
+
+        # Keep bounded storage of historical reports
+        existing = sorted(_REPORTS_CACHE_DIR.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for stale in existing[_MAX_CACHED_REPORTS:]:
+            try:
+                stale.unlink()
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+def get_detection_report_by_id(report_id: str) -> Optional[Dict[str, Any]]:
+    if not report_id or not _REPORT_ID_RE.match(report_id):
+        return None
+    target = _REPORTS_CACHE_DIR / f"{report_id}.json"
+    if target.exists():
+        try:
+            data = json.loads(target.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            return None
+    # Fallback: check current active latest slots in case report_id matches in latest state
+    state = _read_latest_state_raw()
+    for key in ("latest_upload", "latest_it_benchmark", "latest_ot_benchmark"):
+        candidate = state.get(key)
+        if isinstance(candidate, dict) and candidate.get("report_id") == report_id:
+            return candidate
+    return None
+
+
+def save_latest_detection_state(slot: str, result: Dict[str, Any]) -> None:
+    state = _read_latest_state_raw()
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
+    report_id = result.get("report_id") or f"rpt-{slot}-{int(now_dt.timestamp() * 1000)}-{uuid.uuid4().hex[:8]}"
+    result["report_id"] = report_id
+    _write_report_snapshot(report_id, result)
+
+    if slot == "it_benchmark":
+        state["latest_it_benchmark"] = result
+        state["active_key"] = "it_benchmark"
+    elif slot == "ot_benchmark":
+        state["latest_ot_benchmark"] = result
+        state["active_key"] = "ot_benchmark"
+    elif slot == "upload":
+        state["latest_upload"] = result
+        state["active_key"] = "upload"
+        hist = list(state.get("upload_history") or [])
+        hist_entry = {
+            "id": f"{now_iso}-{result.get('filename') or 'csv'}",
+            "report_id": report_id,
+            "filename": result.get("filename") or "uploaded.csv",
+            "uploadedAt": now_iso,
+            "status": "COMPLETED",
+            "domain": result.get("domain"),
+            "totalAnalyzed": result.get("total_flows"),
+            "suspiciousCount": int(result.get("known_attack_count", 0)) + int(result.get("unknown_anomaly_count", 0)),
+        }
+        state["upload_history"] = [hist_entry] + hist[:7]
+    _write_latest_state_raw(state)
+
+
+def record_failed_upload_history(filename: str, error_message: str) -> None:
+    state = _read_latest_state_raw()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    hist = list(state.get("upload_history") or [])
+    hist_entry = {
+        "id": f"{now_iso}-{filename}",
+        "filename": filename,
+        "uploadedAt": now_iso,
+        "status": "FAILED",
+        "errorMessage": error_message,
+    }
+    state["upload_history"] = [hist_entry] + hist[:7]
+    _write_latest_state_raw(state)
+
+
+def get_latest_detection_state() -> Dict[str, Any]:
+    return _read_latest_state_raw()
+
+
 # Runtime-mutable adaptive thresholds (can be updated/rolled back via Adaptive Monitoring)
 ADAPTIVE_THRESHOLDS: Dict[str, float] = {}
 
-MAX_CSV_ROWS_PER_REQUEST = 2000
+_INFER_BATCH_SIZE = 2048
+_FULL_DICT_ROW_LIMIT = 500
 
 _CATEGORICAL_OR_ENCODED_COLS = {
     "xProt",
@@ -78,6 +222,10 @@ def _safe_json_scalar(val: Any) -> Any:
 
 def _serialize_row_dict(row_series: pd.Series) -> Dict[str, Any]:
     return {str(col): _safe_json_scalar(row_series[col]) for col in row_series.index}
+
+
+def _serialize_row_values(row_series: pd.Series) -> List[Any]:
+    return [_safe_json_scalar(row_series[col]) for col in row_series.index]
 
 
 def _build_dataset_profile(
@@ -211,7 +359,6 @@ def _build_batch_explanation_and_actions(
     known_n = sum(1 for it in items if it["detection_category"] == "KNOWN_ATTACK")
     unknown_n = sum(1 for it in items if it["detection_category"] == "UNKNOWN_ANOMALY")
 
-    # Count recurring top contributing features across flagged records only
     feat_freq: Dict[str, int] = {}
     for it in flagged:
         for fc in it.get("top_contributing_features", [])[:3]:
@@ -227,47 +374,20 @@ def _build_batch_explanation_and_actions(
     disagree_flagged = sum(1 for it in flagged if it.get("methods_agree") is False)
 
     if not flagged:
-        summary = (
-            f"All {len(items)} analysed records remained within expected normal bounds under {model_used}. "
-            "No known attack signatures or threshold-exceeding anomalies were detected."
-        )
-        actions = [
-            "No immediate incident response required; continue scheduled monitoring.",
-            "Optionally inspect sample normal records to confirm expected baseline behaviour.",
-        ]
+        summary = f"All {len(items)} analysed records remained within expected normal bounds under {model_used}."
+        actions = ["No immediate incident response required."]
     elif detection_method == "UNSUPERVISED_ANOMALY":
         summary = (
-            f"{unknown_n} of {len(items)} telemetry records exceeded the learned normal baseline thresholds using {model_used}. "
-            "Because ToN_IoT sensor streams do not contain row-level attack labels, these detections indicate statistical deviation "
-            "from normal device behaviour rather than confirmed cyberattacks."
+            f"{unknown_n} of {len(items)} telemetry records exceeded learned baseline thresholds under {model_used} "
+            "(unsupervised statistical deviation; no confirmed attack categories exist in ToN_IoT)."
         )
-        actions = [
-            "Inspect the top flagged telemetry rows to see which sensor readings deviated from learned normal medians.",
-            "Verify whether environmental conditions, maintenance windows, or sensor faults explain the deviation.",
-            "Check physical/OT device status if repeated anomalous readings persist across consecutive timestamps.",
-        ]
+        actions = ["Inspect flagged telemetry records for sensor shifts or maintenance activity."]
     elif detection_method == "LABELLED_CLASSIFICATION":
-        summary = (
-            f"Supervised classification ({model_used}) identified {known_n} record(s) matching OT malware/scan patterns "
-            f"and {len(items) - known_n} benign SCADA/Modbus records."
-        )
-        actions = [
-            "Review flagged OT session records and inspect packet counts, session duration, and payload sizes.",
-            "Verify whether the flagged industrial sessions correspond to authorised engineering or diagnostic activity.",
-            "Note that OT-ICS evaluation reflects capture-source separation (D1-D3 attack vs D4 benign) when interpreting alerts.",
-        ]
+        summary = f"Supervised classification ({model_used}) flagged {known_n} OT malware/scan record(s) out of {len(items)}."
+        actions = ["Verify flagged SCADA/Modbus sessions against authorised engineering operations."]
     else:
-        summary = (
-            f"Dual-track analysis ({model_used}) evaluated all {len(items)} flows: {known_n} matched supervised attack patterns "
-            f"and {unknown_n} were flagged only by unsupervised anomaly detection as unusual/potential zero-day candidates."
-        )
-        if agree_flagged or disagree_flagged:
-            summary += f" Across {len(flagged)} flagged flows, both models agreed on {agree_flagged} and differed on {disagree_flagged}."
-        actions = [
-            "Prioritise records where both supervised classification and anomaly detection agree with High or Critical severity.",
-            "Inspect unknown anomalies separately—these did not match known signatures but deviated from normal baseline manifolds.",
-            "Verify source/destination hosts, ports, and protocol states for flagged flows before taking containment steps.",
-        ]
+        summary = f"Dual-track detection ({model_used}) flagged {known_n} known attack(s) and {unknown_n} unknown anomaly candidate(s)."
+        actions = ["Prioritise flagged flows for packet and host verification."]
 
     batch_explanation = {
         "summary": summary,
@@ -279,10 +399,7 @@ def _build_batch_explanation_and_actions(
         "dual_track_agreement_count": agree_flagged,
         "dual_track_disagreement_count": disagree_flagged,
         "top_recurring_features": top_batch_features,
-        "limitation_note": (
-            "Feature contributions indicate which values differed most from learned normal baselines or weighted model splits; "
-            "they provide investigative evidence rather than proof of root causation."
-        ),
+        "limitation_note": "Feature contributions provide investigative evidence rather than causal proof.",
     }
     return batch_explanation, actions
 
@@ -298,6 +415,8 @@ def _summarize_results(
     rows_in_file: Optional[int] = None,
     processing_status: str = "COMPLETED",
     dataset_profile: Optional[Dict[str, Any]] = None,
+    feature_names: Optional[List[str]] = None,
+    skipped_reasons: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     sev_counts: Dict[str, int] = {}
     cls_counts: Dict[str, int] = {}
@@ -344,6 +463,8 @@ def _summarize_results(
         "severity_breakdown": sev_counts,
         "class_breakdown": cls_counts,
         "scientific_disclaimer": disclaimer,
+        "feature_names": feature_names or [],
+        "skipped_reasons": skipped_reasons or [],
         "dataset_profile": dataset_profile,
         "batch_explanation": batch_explanation,
         "recommended_actions": rec_actions,
@@ -351,11 +472,11 @@ def _summarize_results(
     }
 
 
-def _extract_validated_numeric_matrix(
+def _extract_valid_numeric_rows(
     df_in: pd.DataFrame,
     feature_cols: List[str],
     schema_label: str,
-) -> np.ndarray:
+) -> Tuple[np.ndarray, np.ndarray, List[str]]:
     missing = [c for c in feature_cols if c not in df_in.columns]
     if missing:
         raise HTTPException(
@@ -363,39 +484,54 @@ def _extract_validated_numeric_matrix(
             detail=f"CSV is missing {len(missing)} required {schema_label} column(s): {', '.join(missing[:5])}.",
         )
 
-    numeric_cols: List[np.ndarray] = []
+    n_rows = len(df_in)
+    valid_mask = np.ones(n_rows, dtype=bool)
+    numeric_arrays: List[np.ndarray] = []
     bad_nan_cols: List[str] = []
     bad_inf_cols: List[str] = []
+
     for col in feature_cols:
         series = pd.to_numeric(df_in[col], errors="coerce")
-        if series.isna().any():
-            bad_nan_cols.append(col)
-            continue
         arr = series.to_numpy(dtype=np.float64)
-        if not np.isfinite(arr).all():
+        nan_mask = np.isnan(arr)
+        inf_mask = (~nan_mask) & (~np.isfinite(arr))
+        if nan_mask.any():
+            bad_nan_cols.append(col)
+        if inf_mask.any():
             bad_inf_cols.append(col)
-            continue
-        numeric_cols.append(arr)
+        valid_mask &= (~nan_mask) & (~inf_mask)
+        numeric_arrays.append(arr)
 
-    if bad_nan_cols:
+    valid_positions = np.flatnonzero(valid_mask)
+    if len(valid_positions) == 0:
+        if bad_inf_cols and not bad_nan_cols:
+            raise HTTPException(
+                status_code=400,
+                detail=f"CSV contains infinite (Inf) values in {schema_label} feature column(s): {', '.join(bad_inf_cols[:5])}.",
+            )
         raise HTTPException(
             status_code=400,
             detail=f"CSV contains missing or non-numeric values in {schema_label} feature column(s): {', '.join(bad_nan_cols[:5])}.",
         )
-    if bad_inf_cols:
-        raise HTTPException(
-            status_code=400,
-            detail=f"CSV contains infinite (Inf) values in {schema_label} feature column(s): {', '.join(bad_inf_cols[:5])}.",
+
+    skipped_reasons: List[str] = []
+    invalid_positions = np.flatnonzero(~valid_mask)
+    for pos in invalid_positions[:15]:
+        skipped_reasons.append(
+            f"Row #{int(pos) + 1}: skipped due to missing, non-numeric, or infinite value(s)."
         )
+    if len(invalid_positions) > 15:
+        skipped_reasons.append(f"...and {len(invalid_positions) - 15} additional invalid row(s) skipped.")
 
-    return np.column_stack(numeric_cols)
+    X_mat = np.column_stack([arr[valid_positions] for arr in numeric_arrays])
+    return X_mat, valid_positions, skipped_reasons
 
 
-def _encode_ton_iot_features(
+def _encode_ton_iot_rows(
     df_in: pd.DataFrame,
     device: str,
     feature_cols: List[str],
-) -> np.ndarray:
+) -> Tuple[np.ndarray, np.ndarray, List[str]]:
     missing = [c for c in feature_cols if c not in df_in.columns]
     if missing:
         raise HTTPException(
@@ -405,26 +541,32 @@ def _encode_ton_iot_features(
 
     df_enc = df_in.copy()
     encoders = DEVICE_ENCODERS.get(device, {})
+    cat_valid = np.ones(len(df_enc), dtype=bool)
+    cat_bad_cols: List[str] = []
+
     for col, mapping in encoders.items():
-        if df_enc[col].isna().any():
-            raise HTTPException(
-                status_code=400,
-                detail=f"CSV contains empty/NaN values in ToN_IoT ({device}) column '{col}'.",
-            )
+        na_mask = df_enc[col].isna().to_numpy()
         raw_vals = df_enc[col].astype(str).str.strip().str.lower()
         numeric_fallback = pd.to_numeric(raw_vals, errors="coerce")
         mapped = raw_vals.map(mapping)
         valid_num = numeric_fallback.isin([0.0, 1.0])
         resolved = mapped.where(mapped.notna(), numeric_fallback.where(valid_num, np.nan))
-        if resolved.isna().any():
-            allowed = ", ".join(mapping.keys())
-            raise HTTPException(
-                status_code=400,
-                detail=f"Unsupported value in column '{col}' for ToN_IoT ({device}). Allowed values: {allowed} (or 0/1).",
-            )
+        col_invalid = na_mask | resolved.isna().to_numpy()
+        if col_invalid.any():
+            cat_bad_cols.append(col)
+        cat_valid &= ~col_invalid
         df_enc[col] = resolved.astype(np.float64)
 
-    return _extract_validated_numeric_matrix(df_enc, feature_cols, f"ToN_IoT ({device})")
+    if not cat_valid.any():
+        col_name = cat_bad_cols[0] if cat_bad_cols else "categorical"
+        allowed = ", ".join(encoders.get(col_name, {}).keys())
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported or empty values in column '{col_name}' for ToN_IoT ({device}). Allowed: {allowed} (or 0/1).",
+        )
+
+    X_mat, valid_positions, skipped_reasons = _extract_valid_numeric_rows(df_enc, feature_cols, f"ToN_IoT ({device})")
+    return X_mat, valid_positions, skipped_reasons
 
 
 def _ae_baseline_vector(preproc: Any) -> np.ndarray:
@@ -628,9 +770,7 @@ def analyze_unsw_sample(
         username,
         ip_source,
         filename=None,
-        rows_in_file=len(df_sample),
-        processing_status="COMPLETED",
-        dataset_profile=_build_dataset_profile(df_sample, "UNSW-NB15", "IT", "UNSW-NB15 Sample", None, len(df_sample), "COMPLETED"),
+        file_size_bytes=None,
     )
 
 
@@ -647,33 +787,50 @@ def _run_unsw_inference(
     username: str,
     ip_source: str,
     filename: Optional[str] = None,
-    rows_in_file: Optional[int] = None,
-    processing_status: str = "COMPLETED",
-    dataset_profile: Optional[Dict[str, Any]] = None,
+    file_size_bytes: Optional[int] = None,
 ) -> Dict[str, Any]:
-    X_raw = _extract_validated_numeric_matrix(df_in, feature_cols, "UNSW-NB15")
-    X_res = res_preproc.transform(X_raw)
-    X_ae = ae_preproc.transform(X_raw)
+    X_raw, valid_positions, skipped_reasons = _extract_valid_numeric_rows(df_in, feature_cols, "UNSW-NB15")
+    n_valid = len(valid_positions)
+    status_label = "COMPLETED" if not skipped_reasons else f"COMPLETED_WITH_{len(df_in) - n_valid}_SKIPPED"
+    profile = _build_dataset_profile(df_in, "UNSW-NB15", "IT", filename or "UNSW-NB15 Sample", file_size_bytes, n_valid, status_label)
 
+    # Batched PyTorch inference to avoid memory spikes on large CSVs
+    probs_list: List[np.ndarray] = []
+    ae_scores_list: List[np.ndarray] = []
+    ae_sq_list: List[np.ndarray] = []
     with torch.no_grad():
-        probs = torch.sigmoid(resnet(torch.from_numpy(X_res))).numpy()
-        ae_scores, ae_sq_err = ae.reconstruction_error(torch.from_numpy(X_ae))
+        for start in range(0, n_valid, _INFER_BATCH_SIZE):
+            X_chunk = X_raw[start : start + _INFER_BATCH_SIZE]
+            X_res = res_preproc.transform(X_chunk)
+            X_ae = ae_preproc.transform(X_chunk)
+            probs_list.append(torch.sigmoid(resnet(torch.from_numpy(X_res))).numpy())
+            sc, sq = ae.reconstruction_error(torch.from_numpy(X_ae))
+            ae_scores_list.append(sc)
+            ae_sq_list.append(sq)
+
+    probs = np.concatenate(probs_list)
+    ae_scores = np.concatenate(ae_scores_list)
+    ae_sq_err = np.vstack(ae_sq_list)
 
     base_tau = float(ae_meta["calibrated_thresholds"][threshold_key])
     eff_tau = get_effective_threshold(f"unsw_ae:{threshold_key}", base_tau)
     baseline_vec = _ae_baseline_vector(ae_preproc)
 
     has_label = "label" in df_in.columns
+    include_full_dict = n_valid <= _FULL_DICT_ROW_LIMIT
+    all_cols = [str(c) for c in df_in.columns]
+
     items: List[Dict[str, Any]] = []
-    for idx in range(len(df_in)):
-        row_num = idx + 1
-        prob_atk = float(probs[idx])
-        anom_mse = float(ae_scores[idx])
+    for i, orig_pos in enumerate(valid_positions):
+        row_series = df_in.iloc[int(orig_pos)]
+        row_num = int(orig_pos) + 1
+        prob_atk = float(probs[i])
+        anom_mse = float(ae_scores[i])
         is_known_atk = prob_atk >= 0.5
         is_anom = anom_mse >= eff_tau
         methods_agree = is_known_atk == is_anom
 
-        top_feats = _ae_top_features(df_in.iloc[idx], feature_cols, ae_sq_err[idx], baseline_vec, top_k=5)
+        top_feats = _ae_top_features(row_series, feature_cols, ae_sq_err[i], baseline_vec, top_k=5)
         lead_feat = top_feats[0] if top_feats else None
         lead_desc = (
             f"Primary deviation in '{lead_feat['feature']}' ({lead_feat['value']} vs normal median {lead_feat['baseline_reference']})."
@@ -719,11 +876,11 @@ def _run_unsw_inference(
         gt = None
         if has_label:
             try:
-                gt = "Attack" if int(df_in.iloc[idx]["label"]) == 1 else "Normal"
+                gt = "Attack" if int(row_series["label"]) == 1 else "Normal"
             except (TypeError, ValueError):
-                gt = str(df_in.iloc[idx]["label"])
+                gt = str(row_series["label"])
 
-        flow_id = f"UNSW-{df_in.iloc[idx]['id']}" if "id" in df_in.columns else f"UNSW-ROW-{row_num}"
+        flow_id = f"UNSW-{row_series['id']}" if "id" in df_in.columns else f"UNSW-ROW-{row_num}"
         items.append({
             "flow_id": flow_id,
             "row_number": row_num,
@@ -745,7 +902,8 @@ def _run_unsw_inference(
             "explanation": explanation,
             "recommended_action": rec_action,
             "top_contributing_features": top_feats,
-            "record_features": _serialize_row_dict(df_in.iloc[idx]),
+            "record_features": _serialize_row_dict(row_series) if include_full_dict else None,
+            "record_values": None if include_full_dict else _serialize_row_values(row_series),
         })
 
     _persist_alerts(items, user_id)
@@ -760,9 +918,11 @@ def _run_unsw_inference(
         model_used="ResNetTabular + ZeroDayTabularAutoencoder",
         detection_method="HYBRID_DUAL_TRACK",
         filename=filename,
-        rows_in_file=rows_in_file,
-        processing_status=processing_status,
-        dataset_profile=dataset_profile,
+        rows_in_file=len(df_in),
+        processing_status=status_label,
+        dataset_profile=profile,
+        feature_names=all_cols,
+        skipped_reasons=skipped_reasons,
     )
 
 
@@ -774,9 +934,7 @@ def analyze_cicids_sample(
     username: str,
     ip_source: str,
     filename: Optional[str] = None,
-    rows_in_file: Optional[int] = None,
-    processing_status: str = "COMPLETED",
-    dataset_profile: Optional[Dict[str, Any]] = None,
+    file_size_bytes: Optional[int] = None,
 ) -> Dict[str, Any]:
     arts = ml_registry.get_cicids_artifacts()
     if any(v is None for v in arts.values()):
@@ -794,11 +952,24 @@ def analyze_cicids_sample(
         df_src = df_src.sample(n=sample_size, random_state=42).reset_index(drop=True)
 
     feature_cols = [c for c in ref_df.columns if c not in ["source_file", "Label"]]
-    X = _extract_validated_numeric_matrix(df_src, feature_cols, "CIC-IDS2017")
+    X, valid_positions, skipped_reasons = _extract_valid_numeric_rows(df_src, feature_cols, "CIC-IDS2017")
+    n_valid = len(valid_positions)
+    status_label = "COMPLETED" if not skipped_reasons else f"COMPLETED_WITH_{len(df_src) - n_valid}_SKIPPED"
+    profile = _build_dataset_profile(df_src, "CIC-IDS2017", "IT", filename or "CIC-IDS2017 Sample", file_size_bytes, n_valid, status_label)
 
-    preds = arts["classifier"].predict(arts["scaler"].transform(X))
-    probs = np.max(arts["classifier"].predict_proba(arts["scaler"].transform(X)), axis=1)
-    iso_scores = arts["iso_forest"].score_samples(arts["iso_scaler"].transform(X))
+    preds_list: List[np.ndarray] = []
+    probs_list: List[np.ndarray] = []
+    iso_list: List[np.ndarray] = []
+    for start in range(0, n_valid, _INFER_BATCH_SIZE):
+        X_chunk = X[start : start + _INFER_BATCH_SIZE]
+        X_cls = arts["scaler"].transform(X_chunk)
+        preds_list.append(arts["classifier"].predict(X_cls))
+        probs_list.append(np.max(arts["classifier"].predict_proba(X_cls), axis=1))
+        iso_list.append(arts["iso_forest"].score_samples(arts["iso_scaler"].transform(X_chunk)))
+
+    preds = np.concatenate(preds_list)
+    probs = np.concatenate(probs_list)
+    iso_scores = np.concatenate(iso_list)
     tau = float(arts["iso_forest"].thresholds.get(threshold_key, 0.551141))
 
     rf_importances = np.asarray(arts["classifier"].feature_importances_, dtype=np.float64)
@@ -806,29 +977,23 @@ def analyze_cicids_sample(
     iso_center = np.asarray(iso_inner.center_, dtype=np.float64)
     iso_scale = np.asarray(iso_inner.scale_, dtype=np.float64)
 
-    resolved_profile = dataset_profile or _build_dataset_profile(
-        df_src,
-        "CIC-IDS2017",
-        "IT",
-        filename or "CIC-IDS2017 Sample",
-        None,
-        len(df_src),
-        processing_status,
-    )
-
     has_label = "Label" in df_src.columns
+    include_full_dict = n_valid <= _FULL_DICT_ROW_LIMIT
+    all_cols = [str(c) for c in df_src.columns]
+
     items: List[Dict[str, Any]] = []
-    for idx in range(len(df_src)):
-        row_num = idx + 1
-        pred = str(preds[idx])
-        conf = round(float(probs[idx]) * 100.0, 2)
-        ascore = float(iso_scores[idx])
+    for i, orig_pos in enumerate(valid_positions):
+        row_series = df_src.iloc[int(orig_pos)]
+        row_num = int(orig_pos) + 1
+        pred = str(preds[i])
+        conf = round(float(probs[i]) * 100.0, 2)
+        ascore = float(iso_scores[i])
         is_known = pred != "BENIGN"
         is_anom = ascore >= tau
         methods_agree = is_known == is_anom
 
         top_feats = _weighted_baseline_top_features(
-            X[idx], feature_cols, iso_center, iso_scale, rf_importances, top_k=5
+            X[i], feature_cols, iso_center, iso_scale, rf_importances, top_k=5
         )
         lead_feat = top_feats[0] if top_feats else None
         lead_desc = (
@@ -852,7 +1017,7 @@ def analyze_cicids_sample(
                 else f"Pretrained RF-100 classified this flow as '{pred}' (confidence {conf}%), while Monday IsolationForest score ({ascore:.4f}) stayed below threshold ({tau:.4f})."
             )
             explanation = f"Row #{row_num}: {agree_txt} {lead_desc}".strip()
-            rec_action = f"Review traffic matching '{pred}' characteristics (port, packet count, and flow duration) against authorised host activity."
+            rec_action = f"Review traffic matching '{pred}' characteristics against authorised host activity."
         elif is_anom:
             cat = "UNKNOWN_ANOMALY"
             pred = "Unknown Anomaly (Potential Zero-Day)"
@@ -876,7 +1041,7 @@ def analyze_cicids_sample(
             "dataset_source": "CIC-IDS2017 (Pretrained)",
             "detection_category": cat,
             "predicted_class": pred,
-            "ground_truth_label": str(df_src.iloc[idx]["Label"]) if has_label else None,
+            "ground_truth_label": str(row_series["Label"]) if has_label else None,
             "confidence_score": conf,
             "anomaly_score": round(ascore, 6),
             "anomaly_threshold": round(tau, 6),
@@ -885,12 +1050,13 @@ def analyze_cicids_sample(
             "model_used": "Pretrained RF-100 (Track 1) + Monday iForest (Track 2)",
             "notes": "Reused Phase B pretrained CIC-IDS2017 artifacts.",
             "methods_agree": methods_agree,
-            "supervised_prediction": str(preds[idx]),
+            "supervised_prediction": str(preds[i]),
             "anomaly_detector_flagged": is_anom,
             "explanation": explanation,
             "recommended_action": rec_action,
             "top_contributing_features": top_feats,
-            "record_features": _serialize_row_dict(df_src.iloc[idx]),
+            "record_features": _serialize_row_dict(row_series) if include_full_dict else None,
+            "record_values": None if include_full_dict else _serialize_row_values(row_series),
         })
 
     _persist_alerts(items, user_id)
@@ -905,9 +1071,11 @@ def analyze_cicids_sample(
         model_used="Pretrained RF-100 + Monday IsolationForest",
         detection_method="HYBRID_DUAL_TRACK",
         filename=filename,
-        rows_in_file=rows_in_file if rows_in_file is not None else len(items),
-        processing_status=processing_status,
-        dataset_profile=resolved_profile,
+        rows_in_file=len(df_src),
+        processing_status=status_label,
+        dataset_profile=profile,
+        feature_names=all_cols,
+        skipped_reasons=skipped_reasons,
     )
 
 
@@ -918,17 +1086,26 @@ def _run_ot_ics_inference(
     username: str,
     ip_source: str,
     filename: Optional[str] = None,
-    rows_in_file: Optional[int] = None,
-    processing_status: str = "COMPLETED",
-    dataset_profile: Optional[Dict[str, Any]] = None,
+    file_size_bytes: Optional[int] = None,
 ) -> Dict[str, Any]:
     arts = ml_registry.get_ot_ics_artifacts()
     if arts["rf"] is None or arts["scaler"] is None:
         raise HTTPException(status_code=503, detail="OT-ICS model artifact missing.")
 
-    X = _extract_validated_numeric_matrix(df_in, feature_cols, "OT-ICS")
-    preds = arts["rf"].predict(X)
-    probs = arts["rf"].predict_proba(X)[:, 1]
+    X, valid_positions, skipped_reasons = _extract_valid_numeric_rows(df_in, feature_cols, "OT-ICS")
+    n_valid = len(valid_positions)
+    status_label = "COMPLETED" if not skipped_reasons else f"COMPLETED_WITH_{len(df_in) - n_valid}_SKIPPED"
+    profile = _build_dataset_profile(df_in, "CERTH/ITI OT-ICS", "OT", filename or "OT-ICS Sample", file_size_bytes, n_valid, status_label)
+
+    preds_list: List[np.ndarray] = []
+    probs_list: List[np.ndarray] = []
+    for start in range(0, n_valid, _INFER_BATCH_SIZE):
+        X_chunk = X[start : start + _INFER_BATCH_SIZE]
+        preds_list.append(arts["rf"].predict(X_chunk))
+        probs_list.append(arts["rf"].predict_proba(X_chunk)[:, 1])
+
+    preds = np.concatenate(preds_list)
+    probs = np.concatenate(probs_list)
 
     rf_importances = np.asarray(arts["rf"].estimator.feature_importances_, dtype=np.float64)
     scaler_inner = arts["scaler"].scaler
@@ -937,17 +1114,20 @@ def _run_ot_ics_inference(
 
     has_session = "global_session_id" in df_in.columns
     has_label = "malware" in df_in.columns
+    include_full_dict = n_valid <= _FULL_DICT_ROW_LIMIT
+    all_cols = [str(c) for c in df_in.columns]
 
     items: List[Dict[str, Any]] = []
-    for idx in range(len(df_in)):
-        row_num = idx + 1
-        is_atk = int(preds[idx]) == 1
-        prob = float(probs[idx])
+    for i, orig_pos in enumerate(valid_positions):
+        row_series = df_in.iloc[int(orig_pos)]
+        row_num = int(orig_pos) + 1
+        is_atk = int(preds[i]) == 1
+        prob = float(probs[i])
         conf = round((prob if is_atk else 1.0 - prob) * 100.0, 2)
-        flow_id = f"OTICS-{df_in.iloc[idx]['global_session_id']}" if has_session else f"OTICS-ROW-{row_num}"
+        flow_id = f"OTICS-{row_series['global_session_id']}" if has_session else f"OTICS-ROW-{row_num}"
 
         top_feats = _weighted_baseline_top_features(
-            X[idx], feature_cols, mean_vec, scale_vec, rf_importances, top_k=5
+            X[i], feature_cols, mean_vec, scale_vec, rf_importances, top_k=5
         )
         lead_feat = top_feats[0] if top_feats else None
         lead_desc = (
@@ -970,9 +1150,9 @@ def _run_ot_ics_inference(
         gt = None
         if has_label:
             try:
-                gt = "Attack" if int(df_in.iloc[idx]["malware"]) == 1 else "Benign"
+                gt = "Attack" if int(row_series["malware"]) == 1 else "Benign"
             except (TypeError, ValueError):
-                gt = str(df_in.iloc[idx]["malware"])
+                gt = str(row_series["malware"])
         items.append({
             "flow_id": flow_id,
             "row_number": row_num,
@@ -994,7 +1174,8 @@ def _run_ot_ics_inference(
             "explanation": explanation,
             "recommended_action": rec_action,
             "top_contributing_features": top_feats,
-            "record_features": _serialize_row_dict(df_in.iloc[idx]),
+            "record_features": _serialize_row_dict(row_series) if include_full_dict else None,
+            "record_values": None if include_full_dict else _serialize_row_values(row_series),
         })
 
     _persist_alerts(items, user_id)
@@ -1009,9 +1190,11 @@ def _run_ot_ics_inference(
         model_used="OT-ICS RandomForest (Session-Grouped)",
         detection_method="LABELLED_CLASSIFICATION",
         filename=filename,
-        rows_in_file=rows_in_file if rows_in_file is not None else len(items),
-        processing_status=processing_status,
-        dataset_profile=dataset_profile,
+        rows_in_file=len(df_in),
+        processing_status=status_label,
+        dataset_profile=profile,
+        feature_names=all_cols,
+        skipped_reasons=skipped_reasons,
     )
 
 
@@ -1026,14 +1209,7 @@ def analyze_ot_ics_sample(sample_size: int, user_id: Optional[int], username: st
     s1 = df_1.sample(n=min(sample_size - len(s0), len(df_1)), random_state=42)
     df_s = pd.concat([s0, s1]).sample(frac=1.0, random_state=42).reset_index(drop=True)
 
-    return _run_ot_ics_inference(
-        df_s,
-        feature_cols,
-        user_id,
-        username,
-        ip_source,
-        dataset_profile=_build_dataset_profile(df_s, "OT-ICS", "OT", "OT-ICS Sample", None, len(df_s), "COMPLETED"),
-    )
+    return _run_ot_ics_inference(df_s, feature_cols, user_id, username, ip_source)
 
 
 def _run_ton_iot_inference(
@@ -1045,9 +1221,7 @@ def _run_ton_iot_inference(
     username: str,
     ip_source: str,
     filename: Optional[str] = None,
-    rows_in_file: Optional[int] = None,
-    processing_status: str = "COMPLETED",
-    dataset_profile: Optional[Dict[str, Any]] = None,
+    file_size_bytes: Optional[int] = None,
 ) -> Dict[str, Any]:
     models = ml_registry.get_ton_iot_models(device)
     if models["autoencoder_bundle"] is None or models["iso_forest"] is None or models["scaler"] is None:
@@ -1057,13 +1231,35 @@ def _run_ton_iot_inference(
     iso = models["iso_forest"]
     iso_scaler = models["scaler"]
 
-    X_raw = _encode_ton_iot_features(df_in, device, feature_cols)
-    X_ae = preproc.transform(X_raw)
-    X_iso = iso_scaler.transform(X_raw)
+    X_raw, valid_positions, skipped_reasons = _encode_ton_iot_rows(df_in, device, feature_cols)
+    n_valid = len(valid_positions)
+    status_label = "COMPLETED" if not skipped_reasons else f"COMPLETED_WITH_{len(df_in) - n_valid}_SKIPPED"
+    profile = _build_dataset_profile(
+        df_in,
+        f"ToN_IoT ({device.replace('_', ' ').title()})",
+        "OT",
+        filename or f"ToN_IoT {device} Sample",
+        file_size_bytes,
+        n_valid,
+        status_label,
+    )
 
+    ae_scores_list: List[np.ndarray] = []
+    ae_sq_list: List[np.ndarray] = []
+    iso_list: List[np.ndarray] = []
     with torch.no_grad():
-        ae_scores, ae_sq_err = ae.reconstruction_error(torch.from_numpy(X_ae))
-    iso_scores = iso.score_samples(X_iso)
+        for start in range(0, n_valid, _INFER_BATCH_SIZE):
+            X_chunk = X_raw[start : start + _INFER_BATCH_SIZE]
+            X_ae = preproc.transform(X_chunk)
+            X_iso = iso_scaler.transform(X_chunk)
+            sc, sq = ae.reconstruction_error(torch.from_numpy(X_ae))
+            ae_scores_list.append(sc)
+            ae_sq_list.append(sq)
+            iso_list.append(iso.score_samples(X_iso))
+
+    ae_scores = np.concatenate(ae_scores_list)
+    ae_sq_err = np.vstack(ae_sq_list)
+    iso_scores = np.concatenate(iso_list)
 
     base_tau = float(meta["calibrated_thresholds"][threshold_key])
     eff_tau = get_effective_threshold(f"ton_iot_{device}_ae:{threshold_key}", base_tau)
@@ -1071,17 +1267,21 @@ def _run_ton_iot_inference(
     baseline_vec = _ae_baseline_vector(preproc)
 
     has_meta = "inferred_scenario_meta" in df_in.columns
+    include_full_dict = n_valid <= _FULL_DICT_ROW_LIMIT
+    all_cols = [str(c) for c in df_in.columns]
+
     items: List[Dict[str, Any]] = []
-    for idx in range(len(df_in)):
-        row_num = idx + 1
-        ae_s = float(ae_scores[idx])
-        iso_s = float(iso_scores[idx])
+    for i, orig_pos in enumerate(valid_positions):
+        row_series = df_in.iloc[int(orig_pos)]
+        row_num = int(orig_pos) + 1
+        ae_s = float(ae_scores[i])
+        iso_s = float(iso_scores[i])
         ae_flagged = ae_s >= eff_tau
         iso_flagged = iso_s >= iso_tau
         is_anom = ae_flagged or iso_flagged
         methods_agree = ae_flagged == iso_flagged
 
-        top_feats = _ae_top_features(df_in.iloc[idx], feature_cols, ae_sq_err[idx], baseline_vec, top_k=5)
+        top_feats = _ae_top_features(row_series, feature_cols, ae_sq_err[i], baseline_vec, top_k=5)
         lead_feat = top_feats[0] if top_feats else None
         lead_desc = (
             f"Largest sensor difference in '{lead_feat['feature']}' ({lead_feat['value']} vs learned normal median {lead_feat['baseline_reference']})."
@@ -1109,7 +1309,7 @@ def _run_ton_iot_inference(
             )
             rec_action = "No investigation required."
 
-        scen = str(df_in.iloc[idx]["inferred_scenario_meta"]) if has_meta else "Uploaded Telemetry"
+        scen = str(row_series["inferred_scenario_meta"]) if has_meta else "Uploaded Telemetry"
         items.append({
             "flow_id": f"TON-{device.upper()}-{row_num}",
             "row_number": row_num,
@@ -1118,7 +1318,7 @@ def _run_ton_iot_inference(
             "detection_category": "UNKNOWN_ANOMALY" if is_anom else "BENIGN",
             "predicted_class": "Telemetry Anomaly (Unsupervised)" if is_anom else "Nominal Sensor Baseline",
             "ground_truth_label": f"Scenario meta: {scen} (unlabelled)" if has_meta else None,
-            "confidence_score": 0.0,  # Unsupervised detectors do not produce calibrated attack probabilities
+            "confidence_score": 0.0,
             "anomaly_score": round(ae_s, 6),
             "anomaly_threshold": round(eff_tau, 6),
             "is_potential_zero_day": is_anom,
@@ -1131,7 +1331,8 @@ def _run_ton_iot_inference(
             "explanation": explanation,
             "recommended_action": rec_action,
             "top_contributing_features": top_feats,
-            "record_features": _serialize_row_dict(df_in.iloc[idx]),
+            "record_features": _serialize_row_dict(row_series) if include_full_dict else None,
+            "record_values": None if include_full_dict else _serialize_row_values(row_series),
         })
 
     _persist_alerts(items, user_id)
@@ -1146,9 +1347,11 @@ def _run_ton_iot_inference(
         model_used=f"ToN_IoT {device} Autoencoder + IsolationForest",
         detection_method="UNSUPERVISED_ANOMALY",
         filename=filename,
-        rows_in_file=rows_in_file if rows_in_file is not None else len(items),
-        processing_status=processing_status,
-        dataset_profile=dataset_profile,
+        rows_in_file=len(df_in),
+        processing_status=status_label,
+        dataset_profile=profile,
+        feature_names=all_cols,
+        skipped_reasons=skipped_reasons,
     )
 
 
@@ -1165,16 +1368,7 @@ def analyze_ton_iot_sample(
     df_holdout = df.iloc[n_train:]
     df_s = df_holdout.sample(n=min(sample_size, len(df_holdout)), random_state=42).reset_index(drop=True)
     feature_cols = [c for c in df.columns if c not in META_COLS]
-    return _run_ton_iot_inference(
-        df_s,
-        device,
-        feature_cols,
-        threshold_key,
-        user_id,
-        username,
-        ip_source,
-        dataset_profile=_build_dataset_profile(df_s, f"ToN_IoT ({device})", "OT", f"ToN_IoT {device} Sample", None, len(df_s), "COMPLETED"),
-    )
+    return _run_ton_iot_inference(df_s, device, feature_cols, threshold_key, user_id, username, ip_source)
 
 
 def analyze_uploaded_csv(
@@ -1193,34 +1387,23 @@ def analyze_uploaded_csv(
     cleaned_cols = [str(c).strip() for c in df_upload.columns]
     if len(set(cleaned_cols)) != len(cleaned_cols):
         raise HTTPException(status_code=400, detail="CSV contains duplicate column headers.")
-    df_clean = df_upload.copy()
+    df_clean = df_upload.copy().reset_index(drop=True)
     df_clean.columns = cleaned_cols
-
-    rows_in_file = len(df_clean)
-    if rows_in_file > MAX_CSV_ROWS_PER_REQUEST:
-        df_work = df_clean.iloc[:MAX_CSV_ROWS_PER_REQUEST].copy().reset_index(drop=True)
-        status_label = f"COMPLETED_FIRST_{MAX_CSV_ROWS_PER_REQUEST}_OF_{rows_in_file}_ROWS"
-    else:
-        df_work = df_clean.reset_index(drop=True)
-        status_label = "COMPLETED"
 
     resolved_type = dataset_type.strip().lower() if dataset_type else "auto"
     if resolved_type == "auto":
         resolved_type = _detect_csv_schema(cleaned_cols)
 
     if resolved_type == "cicids2017":
-        profile = _build_dataset_profile(df_clean, "CIC-IDS2017", "IT", filename, file_size_bytes, len(df_work), status_label)
         return analyze_cicids_sample(
-            df_work,
-            len(df_work),
+            df_clean,
+            len(df_clean),
             threshold_key,
             user_id,
             username,
             ip_source,
             filename=filename,
-            rows_in_file=rows_in_file,
-            processing_status=status_label,
-            dataset_profile=profile,
+            file_size_bytes=file_size_bytes,
         )
 
     if resolved_type == "unsw_nb15":
@@ -1231,9 +1414,8 @@ def analyze_uploaded_csv(
         resnet, res_preproc, _ = resnet_bundle
         ae, ae_preproc, ae_meta = ae_bundle
         feature_cols = list(res_preproc.feature_names)
-        profile = _build_dataset_profile(df_clean, "UNSW-NB15", "IT", filename, file_size_bytes, len(df_work), status_label)
         return _run_unsw_inference(
-            df_work,
+            df_clean,
             feature_cols,
             resnet,
             res_preproc,
@@ -1245,25 +1427,20 @@ def analyze_uploaded_csv(
             username,
             ip_source,
             filename=filename,
-            rows_in_file=rows_in_file,
-            processing_status=status_label,
-            dataset_profile=profile,
+            file_size_bytes=file_size_bytes,
         )
 
     if resolved_type == "ot_ics":
         ics_df = ml_registry.get_ot_ics_data()
         feature_cols = [c for c in ics_df.columns if c not in ("ip.session_id", "source_file", "global_session_id", "malware")]
-        profile = _build_dataset_profile(df_clean, "CERTH/ITI OT-ICS", "OT", filename, file_size_bytes, len(df_work), status_label)
         return _run_ot_ics_inference(
-            df_work,
+            df_clean,
             feature_cols,
             user_id,
             username,
             ip_source,
             filename=filename,
-            rows_in_file=rows_in_file,
-            processing_status=status_label,
-            dataset_profile=profile,
+            file_size_bytes=file_size_bytes,
         )
 
     if resolved_type.startswith("ton_iot_"):
@@ -1272,17 +1449,8 @@ def analyze_uploaded_csv(
             raise HTTPException(status_code=400, detail=f"Unsupported ToN_IoT device '{device}'.")
         ref_df = ml_registry.get_ton_iot_data(device)
         feature_cols = [c for c in ref_df.columns if c not in META_COLS]
-        profile = _build_dataset_profile(
-            df_clean,
-            f"ToN_IoT ({device.replace('_', ' ').title()})",
-            "OT",
-            filename,
-            file_size_bytes,
-            len(df_work),
-            status_label,
-        )
         return _run_ton_iot_inference(
-            df_work,
+            df_clean,
             device,
             feature_cols,
             threshold_key,
@@ -1290,9 +1458,7 @@ def analyze_uploaded_csv(
             username,
             ip_source,
             filename=filename,
-            rows_in_file=rows_in_file,
-            processing_status=status_label,
-            dataset_profile=profile,
+            file_size_bytes=file_size_bytes,
         )
 
     raise HTTPException(

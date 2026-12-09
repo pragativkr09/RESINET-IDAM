@@ -2,21 +2,23 @@
 venv/
 __pycache__/
 *.py[cod]
+.pytest_cache/
 .env
 .env.local
+.env.*.local
+frontend/.env*.local
 .streamlit/secrets.toml
+*.log
 
 frontend/node_modules/
 frontend/.next/
 frontend/out/
 
-IT/Monday-WorkingHours.pcap_ISCX.csv
-IT/Tuesday-WorkingHours.pcap_ISCX.csv
-IT/Wednesday-workingHours.pcap_ISCX.csv
+IT/
+OT/
 
 processed/it_cicids2017_cleaned.parquet
 processed/it_cicids2017_deduplicated.parquet
 
-IT/
-OT/
 scratch/
+artifacts/runtime_cache/

@@ -35,9 +35,11 @@ class FlowPredictionItem(BaseModel):
     recommended_action: Optional[str] = None
     top_contributing_features: List[Dict[str, Any]] = Field(default_factory=list)
     record_features: Optional[Dict[str, Any]] = None
+    record_values: Optional[List[Any]] = None
 
 
 class DetectionBatchResponse(BaseModel):
+    report_id: Optional[str] = None
     domain: str
     dataset_source: str
     filename: Optional[str] = None
@@ -53,6 +55,8 @@ class DetectionBatchResponse(BaseModel):
     severity_breakdown: Dict[str, int]
     class_breakdown: Dict[str, int]
     scientific_disclaimer: str
+    feature_names: List[str] = Field(default_factory=list)
+    skipped_reasons: List[str] = Field(default_factory=list)
     dataset_profile: Optional[Dict[str, Any]] = None
     batch_explanation: Optional[Dict[str, Any]] = None
     recommended_actions: List[str] = Field(default_factory=list)

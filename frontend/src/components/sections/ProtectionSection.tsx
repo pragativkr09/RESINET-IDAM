@@ -36,6 +36,7 @@ interface ProtectionSectionProps {
 
 interface UploadHistoryItem {
   id: string;
+  report_id?: string | null;
   filename: string;
   uploadedAt: string;
   status: "COMPLETED" | "FAILED";
@@ -47,7 +48,7 @@ interface UploadHistoryItem {
 }
 
 const DATASET_TYPE_OPTIONS = [
-  { value: "auto", label: "Auto-Detect Dataset Format (Recommended)" },
+  { value: "auto", label: "Auto-Detect Dataset Format" },
   { value: "unsw_nb15", label: "IT — UNSW-NB15 Flow Features" },
   { value: "cicids2017", label: "IT — CIC-IDS2017 Flow Features" },
   { value: "ot_ics", label: "OT — CERTH/ITI OT-ICS (SCADA/Modbus)" },
@@ -59,6 +60,8 @@ const DATASET_TYPE_OPTIONS = [
   { value: "ton_iot_gps_tracker", label: "OT — ToN_IoT GPS Tracker" },
   { value: "ton_iot_motion_light", label: "OT — ToN_IoT Motion Light" },
 ];
+
+const RECORDS_PER_PAGE = 50;
 
 const formatBytes = (bytes?: number | null) => {
   if (bytes === null || bytes === undefined) return "N/A";
@@ -80,6 +83,21 @@ const recordStatusLabel = (item: FlowPredictionItem, method?: string | null) => 
   return "Suspicious Anomaly";
 };
 
+function resolveRecordFeatures(
+  item: FlowPredictionItem,
+  featureNames?: string[]
+): Record<string, string | number | boolean | null> | null {
+  if (item.record_features) return item.record_features;
+  if (item.record_values && featureNames && featureNames.length === item.record_values.length) {
+    const out: Record<string, string | number | boolean | null> = {};
+    for (let i = 0; i < featureNames.length; i++) {
+      out[featureNames[i]] = item.record_values[i];
+    }
+    return out;
+  }
+  return null;
+}
+
 export default function ProtectionSection({ token, user }: ProtectionSectionProps) {
   const canAnalyze = user.permissions.includes("ids:analyze");
 
@@ -88,7 +106,13 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
   const [modelStatus, setModelStatus] = useState<Record<string, boolean>>({});
   const [domainFilter, setDomainFilter] = useState<"ALL" | "IT" | "OT">("ALL");
 
-  const [scanningSample, setScanningSample] = useState(false);
+  // Independent benchmark states so IT and OT buttons never interfere with each other
+  const [scanningIt, setScanningIt] = useState(false);
+  const [scanningOt, setScanningOt] = useState(false);
+  const [itBenchmarkResult, setItBenchmarkResult] = useState<DetectionBatchResponse | null>(null);
+  const [otBenchmarkResult, setOtBenchmarkResult] = useState<DetectionBatchResponse | null>(null);
+
+  // CSV upload state
   const [uploadingCsv, setUploadingCsv] = useState(false);
   const [selectedDatasetType, setSelectedDatasetType] = useState("auto");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -99,75 +123,167 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
   const [needsManualSelection, setNeedsManualSelection] = useState(false);
   const [uploadHistory, setUploadHistory] = useState<UploadHistoryItem[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [openingReportKey, setOpeningReportKey] = useState<string | null>(null);
 
-  // Interactive Dataset Features & Record-Level Investigation State
+  // Interactive Table & Investigation State
   const [showFeaturesTable, setShowFeaturesTable] = useState(false);
-  const [recordFilter, setRecordFilter] = useState<"ALL" | "FLAGGED" | "KNOWN_ATTACK" | "UNKNOWN_ANOMALY" | "BENIGN">("ALL");
+  const [recordFilter, setRecordFilter] = useState<
+    "ALL" | "FLAGGED" | "KNOWN_ATTACK" | "UNKNOWN_ANOMALY" | "BENIGN"
+  >("ALL");
   const [recordSearch, setRecordSearch] = useState("");
+  const [sortBy, setSortBy] = useState<"row" | "severity" | "score">("row");
+  const [currentPage, setCurrentPage] = useState(1);
   const [selectedRecordIdx, setSelectedRecordIdx] = useState<number | null>(null);
   const [featureSearch, setFeatureSearch] = useState("");
+  const reportRef = useRef<HTMLDivElement | null>(null);
   const investigationRef = useRef<HTMLDivElement | null>(null);
 
-  const loadProtectionData = async (filter: string = domainFilter) => {
+  const loadAlerts = async (filter: string = domainFilter) => {
     try {
-      const [alertsRes, statsRes] = await Promise.all([
-        apiRequest<AlertRecord[]>(`/api/detection/alerts?limit=20&domain=${filter}`, {}, token),
-        apiRequest<{
-          alert_summary: Record<string, number>;
-          model_status: Record<string, boolean>;
-        }>("/api/detection/stats", {}, token),
-      ]);
+      const alertsRes = await apiRequest<AlertRecord[]>(
+        `/api/detection/alerts?limit=60&domain=${filter}`,
+        {},
+        token
+      );
       setAlerts(alertsRes);
-      setSummary(statsRes.alert_summary || {});
-      setModelStatus(statsRes.model_status || {});
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Unable to load protection status.");
+      setActionError(err instanceof Error ? err.message : "Unable to load security alerts.");
     }
   };
 
+  const loadStats = async () => {
+    try {
+      const statsRes = await apiRequest<{
+        alert_summary: Record<string, number>;
+        model_status: Record<string, boolean>;
+      }>("/api/detection/stats", {}, token);
+      setSummary(statsRes.alert_summary || {});
+      setModelStatus(statsRes.model_status || {});
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Unable to load protection statistics.");
+    }
+  };
+
+  // On initial load / browser refresh, restore persisted results WITHOUT running any new scan
   useEffect(() => {
-    loadProtectionData();
-  }, [token, domainFilter]);
+    let active = true;
+    const initLoad = async () => {
+      try {
+        const [alertsRes, statsRes, latestRes] = await Promise.all([
+          apiRequest<AlertRecord[]>(`/api/detection/alerts?limit=60&domain=${domainFilter}`, {}, token),
+          apiRequest<{
+            alert_summary: Record<string, number>;
+            model_status: Record<string, boolean>;
+          }>("/api/detection/stats", {}, token),
+          apiRequest<{
+            latest_upload: DetectionBatchResponse | null;
+            latest_it_benchmark: DetectionBatchResponse | null;
+            latest_ot_benchmark: DetectionBatchResponse | null;
+            active_key: string | null;
+            upload_history: UploadHistoryItem[];
+          }>("/api/detection/latest", {}, token),
+        ]);
+        if (!active) return;
+        setAlerts(alertsRes);
+        setSummary(statsRes.alert_summary || {});
+        setModelStatus(statsRes.model_status || {});
+        if (latestRes.latest_it_benchmark) setItBenchmarkResult(latestRes.latest_it_benchmark);
+        if (latestRes.latest_ot_benchmark) setOtBenchmarkResult(latestRes.latest_ot_benchmark);
+        if (latestRes.upload_history) setUploadHistory(latestRes.upload_history);
+
+        if (latestRes.active_key === "upload" && latestRes.latest_upload) {
+          resetViewForNewBatch(latestRes.latest_upload);
+        } else if (latestRes.active_key === "it_benchmark" && latestRes.latest_it_benchmark) {
+          resetViewForNewBatch(latestRes.latest_it_benchmark);
+        } else if (latestRes.active_key === "ot_benchmark" && latestRes.latest_ot_benchmark) {
+          resetViewForNewBatch(latestRes.latest_ot_benchmark);
+        } else if (latestRes.latest_upload) {
+          resetViewForNewBatch(latestRes.latest_upload);
+        }
+      } catch (err) {
+        if (active) {
+          setActionError(err instanceof Error ? err.message : "Unable to load protection status.");
+        }
+      }
+    };
+    initLoad();
+    return () => {
+      active = false;
+    };
+  }, [token]);
+
+  const handleDomainFilterChange = async (f: "ALL" | "IT" | "OT") => {
+    setDomainFilter(f);
+    await loadAlerts(f);
+  };
 
   const resetViewForNewBatch = (res: DetectionBatchResponse) => {
     setActiveBatch(res);
     setSelectedRecordIdx(null);
     setRecordFilter("ALL");
     setRecordSearch("");
+    setSortBy("row");
+    setCurrentPage(1);
     setFeatureSearch("");
     setShowFeaturesTable(false);
   };
 
-  const runQuickScan = async (dataset: "unsw_nb15" | "ton_iot_modbus") => {
+  const runItBenchmarkScan = async () => {
     setActionError(null);
-    setUploadError(null);
-    setScanningSample(true);
+    setScanningIt(true);
     try {
       const res = await apiRequest<DetectionBatchResponse>(
         "/api/detection/analyze",
         {
           method: "POST",
           body: JSON.stringify({
-            dataset,
-            sample_size: 40,
+            dataset: "unsw_nb15",
+            sample_size: 100,
             anomaly_threshold_percentile: "tau_95",
           }),
         },
         token
       );
+      setItBenchmarkResult(res);
       resetViewForNewBatch(res);
-      await loadProtectionData();
+      await Promise.all([loadStats(), loadAlerts(domainFilter)]);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Traffic check failed.");
+      setActionError(err instanceof Error ? err.message : "IT benchmark scan failed.");
     } finally {
-      setScanningSample(false);
+      setScanningIt(false);
+    }
+  };
+
+  const runOtBenchmarkScan = async () => {
+    setActionError(null);
+    setScanningOt(true);
+    try {
+      const res = await apiRequest<DetectionBatchResponse>(
+        "/api/detection/analyze",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            dataset: "ton_iot_modbus",
+            sample_size: 100,
+            anomaly_threshold_percentile: "tau_95",
+          }),
+        },
+        token
+      );
+      setOtBenchmarkResult(res);
+      resetViewForNewBatch(res);
+      await Promise.all([loadStats(), loadAlerts(domainFilter)]);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "OT benchmark scan failed.");
+    } finally {
+      setScanningOt(false);
     }
   };
 
   const handleCsvUpload = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedFile) {
-      setUploadError("Please select a .csv file from your computer before uploading.");
+      setUploadError("Please select a .csv file before uploading.");
       return;
     }
 
@@ -195,6 +311,7 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
       setUploadHistory((prev) => [
         {
           id: `${Date.now()}-${activeFilename}`,
+          report_id: res.report_id,
           filename: res.filename || activeFilename,
           uploadedAt: new Date().toLocaleTimeString(),
           status: "COMPLETED",
@@ -209,7 +326,7 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
-      await loadProtectionData();
+      await Promise.all([loadStats(), loadAlerts(domainFilter)]);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "CSV analysis failed.";
       setUploadError(msg);
@@ -231,12 +348,78 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
     }
   };
 
+  const scrollToRef = (ref: React.RefObject<HTMLDivElement | null>) => {
+    setTimeout(() => {
+      ref.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 80);
+  };
+
   const openRecordInvestigation = (indexInResults: number) => {
+    setActionError(null);
     setSelectedRecordIdx(indexInResults);
     setFeatureSearch("");
-    setTimeout(() => {
-      investigationRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 50);
+    scrollToRef(investigationRef);
+  };
+
+  const inspectBatchScan = (batch: DetectionBatchResponse | null, label: string) => {
+    setActionError(null);
+    if (!batch || !batch.results || batch.results.length === 0) {
+      setActionError(`No individual records are available to inspect for ${label}.`);
+      return;
+    }
+    resetViewForNewBatch(batch);
+    const firstFlaggedIdx = batch.results.findIndex((r) => r.detection_category !== "BENIGN");
+    const targetIdx = firstFlaggedIdx >= 0 ? firstFlaggedIdx : 0;
+    setSelectedRecordIdx(targetIdx);
+    scrollToRef(investigationRef);
+  };
+
+  const openAnalysisReport = async (opts: {
+    key: string;
+    reportId?: string | null;
+    fallbackBatch?: DetectionBatchResponse | null;
+    label: string;
+  }) => {
+    setActionError(null);
+    setUploadError(null);
+
+    if (opts.reportId) {
+      setOpeningReportKey(opts.key);
+      try {
+        const fetched = await apiRequest<DetectionBatchResponse>(
+          `/api/detection/reports/${encodeURIComponent(opts.reportId)}`,
+          {},
+          token
+        );
+        resetViewForNewBatch(fetched);
+        scrollToRef(reportRef);
+        return;
+      } catch (err) {
+        if (opts.fallbackBatch) {
+          resetViewForNewBatch(opts.fallbackBatch);
+          scrollToRef(reportRef);
+          return;
+        }
+        setActionError(
+          err instanceof Error
+            ? err.message
+            : `The detailed report for "${opts.label}" is not available.`
+        );
+        return;
+      } finally {
+        setOpeningReportKey(null);
+      }
+    }
+
+    if (opts.fallbackBatch) {
+      resetViewForNewBatch(opts.fallbackBatch);
+      scrollToRef(reportRef);
+      return;
+    }
+
+    setActionError(
+      `The detailed report for "${opts.label}" is not available in server storage. Re-upload or re-run the scan to view its full report.`
+    );
   };
 
   const criticalCount = summary.critical_count || 0;
@@ -251,9 +434,9 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
         return {
           tone: (hasCritical ? "critical" : "warn") as "critical" | "warn",
           title: hasCritical
-            ? `Critical Threats Detected in ${activeBatch.filename || activeBatch.dataset_source}`
-            : `Suspicious Activity Found in ${activeBatch.filename || activeBatch.dataset_source}`,
-          message: `${susp} suspicious or anomalous record(s) found out of ${activeBatch.total_flows} analysed (${activeBatch.benign_count} normal).`,
+            ? `Critical Threats Detected — ${activeBatch.filename || activeBatch.dataset_source}`
+            : `Suspicious Activity Detected — ${activeBatch.filename || activeBatch.dataset_source}`,
+          message: `${susp} flagged out of ${activeBatch.total_flows} analysed records (${activeBatch.benign_count} normal).`,
         };
       }
       return {
@@ -265,22 +448,30 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
     if (criticalCount > 0) {
       return {
         tone: "warn" as const,
-        title: "Infrastructure Protected — Past Critical Alerts Logged",
-        message: `${criticalCount} critical alert(s) have been logged across IT and OT traffic.`,
+        title: "IT-OT Protection Active — Historical Critical Alerts Logged",
+        message: `${criticalCount} critical alert(s) logged across IT and OT traffic.`,
       };
     }
     return {
       tone: "safe" as const,
-      title: "IT and OT Infrastructure Protected",
-      message: "Upload an IT or OT CSV file below for complete dataset inspection and threat explanations.",
+      title: "IT-OT Protection Active",
+      message: "Both IT and OT intrusion detection pipelines are online.",
     };
   })();
 
-  const severityTone = (sev: string) => {
-    if (sev === "CRITICAL") return "critical";
-    if (sev === "HIGH" || sev === "MEDIUM") return "warn";
-    if (sev === "LOW") return "navy";
-    return "safe";
+  const severityVariant = (sev: string) => {
+    if (sev === "CRITICAL") return "rose" as const;
+    if (sev === "HIGH" || sev === "MEDIUM") return "amber" as const;
+    if (sev === "LOW") return "blue" as const;
+    return "emerald" as const;
+  };
+
+  const severityWeight = (sev: string) => {
+    if (sev === "CRITICAL") return 4;
+    if (sev === "HIGH") return 3;
+    if (sev === "MEDIUM") return 2;
+    if (sev === "LOW") return 1;
+    return 0;
   };
 
   const categoryLabel = (cat: string) => {
@@ -289,28 +480,45 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
     return "Normal";
   };
 
-  // Filtered record indices preserving mapping to activeBatch.results
+  // Search, Filter, Sort across ALL analysed records (no 40-row or 150-row cap)
   const indexedFilteredRecords = useMemo(() => {
     if (!activeBatch) return [];
     const q = recordSearch.trim().toLowerCase();
-    return activeBatch.results
+    const list = activeBatch.results
       .map((item, idx) => ({ item, idx }))
-      .filter(({ item }) => {
+      .filter(({ item, idx }) => {
         if (recordFilter === "FLAGGED" && item.detection_category === "BENIGN") return false;
         if (recordFilter === "KNOWN_ATTACK" && item.detection_category !== "KNOWN_ATTACK") return false;
         if (recordFilter === "UNKNOWN_ANOMALY" && item.detection_category !== "UNKNOWN_ANOMALY") return false;
         if (recordFilter === "BENIGN" && item.detection_category !== "BENIGN") return false;
         if (!q) return true;
-        const rowStr = String(item.row_number ?? "").toLowerCase();
+        const rowStr = String(item.row_number ?? idx + 1).toLowerCase();
         return (
           rowStr.includes(q) ||
           item.predicted_class.toLowerCase().includes(q) ||
           (item.explanation || "").toLowerCase().includes(q)
         );
       });
-  }, [activeBatch, recordFilter, recordSearch]);
 
-  // Flagged indices list for Previous / Next flagged record navigation
+    if (sortBy === "severity") {
+      list.sort(
+        (a, b) =>
+          severityWeight(b.item.threat_severity) - severityWeight(a.item.threat_severity) ||
+          (a.item.row_number ?? a.idx) - (b.item.row_number ?? b.idx)
+      );
+    } else if (sortBy === "score") {
+      list.sort((a, b) => b.item.anomaly_score - a.item.anomaly_score);
+    }
+    return list;
+  }, [activeBatch, recordFilter, recordSearch, sortBy]);
+
+  const totalPages = Math.max(1, Math.ceil(indexedFilteredRecords.length / RECORDS_PER_PAGE));
+  const safePage = Math.min(currentPage, totalPages);
+  const pagedRecords = useMemo(() => {
+    const start = (safePage - 1) * RECORDS_PER_PAGE;
+    return indexedFilteredRecords.slice(start, start + RECORDS_PER_PAGE);
+  }, [indexedFilteredRecords, safePage]);
+
   const flaggedIndices = useMemo(() => {
     if (!activeBatch) return [];
     return activeBatch.results
@@ -323,6 +531,11 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
       ? activeBatch.results[selectedRecordIdx] || null
       : null;
 
+  const selectedRecordFeatures = useMemo(() => {
+    if (!selectedRecord || !activeBatch) return null;
+    return resolveRecordFeatures(selectedRecord, activeBatch.feature_names);
+  }, [selectedRecord, activeBatch]);
+
   const flaggedPos =
     selectedRecordIdx !== null ? flaggedIndices.indexOf(selectedRecordIdx) : -1;
 
@@ -334,12 +547,12 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
   return (
     <div className="space-y-6">
       <SectionIntro
-        title="Infrastructure Protection"
-        description="Monitor IT and OT security status, upload CSV datasets for deep inspection, and investigate why suspicious records were flagged."
+        eyebrow="Objective 01 · Hybrid Threat Defense"
+        title="IT-OT Protection"
       />
 
       {actionError && (
-        <div className="rounded-xl border border-[#D9534F]/40 bg-[#FDF0F0] px-4 py-3 text-xs text-[#B53935]">
+        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-300">
           {actionError}
         </div>
       )}
@@ -350,46 +563,82 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
         message={overallBanner.message}
       />
 
-      {/* IT vs OT Status Cards */}
+      {/* Independent IT vs OT Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         <Panel className="p-5 space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="h-10 w-10 rounded-lg bg-[#EAF1F8] border border-[#DCE4ED] flex items-center justify-center text-[#142B4A]">
+              <div className="h-10 w-10 rounded-lg bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-blue-400">
                 <Monitor className="h-5 w-5" />
               </div>
               <div>
-                <h3 className="text-base font-semibold text-[#142B4A]">IT Infrastructure</h3>
-                <p className="text-xs text-[#64748B]">Enterprise traffic (UNSW-NB15 &amp; CIC-IDS2017)</p>
+                <h3 className="text-base font-semibold text-slate-100">IT Infrastructure</h3>
+                <p className="text-xs text-slate-400">UNSW-NB15 &amp; CIC-IDS2017</p>
               </div>
             </div>
-            <StatusBadge label={itOnline ? "Active" : "Loading"} tone={itOnline ? "safe" : "warn"} />
+            <StatusBadge label={itOnline ? "Active" : "Loading"} variant={itOnline ? "emerald" : "amber"} />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            <div className="rounded-lg border border-[#DCE4ED] bg-[#F5F7FA] p-3">
-              <div className="text-xs text-[#64748B]">IT Alerts Logged</div>
-              <div className="mt-1 text-2xl font-semibold tabular-nums text-[#172B43]">
+            <div className="rounded-lg border border-slate-800 bg-[#090d16] p-3">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400">IT Alerts</div>
+              <div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-100">
                 {summary.it_alerts ?? 0}
               </div>
             </div>
-            <div className="rounded-lg border border-[#DCE4ED] bg-[#F5F7FA] p-3">
-              <div className="text-xs text-[#64748B]">Critical Findings</div>
-              <div className="mt-1 text-2xl font-semibold tabular-nums text-[#D9534F]">
-                {summary.critical_count ?? 0}
+            <div className="rounded-lg border border-slate-800 bg-[#090d16] p-3">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400">IT Critical</div>
+              <div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-rose-400">
+                {summary.it_critical_count ?? 0}
               </div>
             </div>
           </div>
+
+          {itBenchmarkResult && (
+            <div className="rounded-lg border border-blue-500/25 bg-blue-500/5 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+              <span className="text-slate-300">
+                Last IT Scan: <strong>{itBenchmarkResult.benign_count}</strong> normal ·{" "}
+                <strong className="text-rose-300">
+                  {itBenchmarkResult.known_attack_count + itBenchmarkResult.unknown_anomaly_count}
+                </strong>{" "}
+                flagged ({itBenchmarkResult.total_flows} rows)
+              </span>
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  disabled={openingReportKey === "it-benchmark"}
+                  onClick={() =>
+                    openAnalysisReport({
+                      key: "it-benchmark",
+                      reportId: itBenchmarkResult.report_id,
+                      fallbackBatch: itBenchmarkResult,
+                      label: itBenchmarkResult.filename || itBenchmarkResult.dataset_source,
+                    })
+                  }
+                  className="text-slate-200 hover:text-white font-medium disabled:opacity-60"
+                >
+                  {openingReportKey === "it-benchmark" ? "Opening..." : "Open Report"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => inspectBatchScan(itBenchmarkResult, "Last IT Benchmark Scan")}
+                  className="text-blue-400 hover:text-blue-300 font-semibold"
+                >
+                  Inspect
+                </button>
+              </div>
+            </div>
+          )}
 
           {canAnalyze && (
             <button
               type="button"
-              disabled={scanningSample || uploadingCsv}
-              onClick={() => runQuickScan("unsw_nb15")}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-[#142B4A] bg-[#FFFFFF] hover:bg-[#EAF1F8] disabled:opacity-60 px-4 py-2 text-xs font-semibold text-[#142B4A] transition-colors"
+              disabled={scanningIt}
+              onClick={runItBenchmarkScan}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 px-4 py-2.5 text-xs font-semibold text-white transition-colors"
             >
               <Play className="h-3.5 w-3.5" />
-              {scanningSample ? "Scanning..." : "Scan IT Benchmark Sample"}
+              {scanningIt ? "Scanning IT Benchmark..." : "Scan IT Benchmark Sample"}
             </button>
           )}
         </Panel>
@@ -397,41 +646,77 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
         <Panel className="p-5 space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="h-10 w-10 rounded-lg bg-[#142B4A] flex items-center justify-center text-[#FFFFFF]">
+              <div className="h-10 w-10 rounded-lg bg-teal-500/15 border border-teal-500/30 flex items-center justify-center text-teal-400">
                 <Factory className="h-5 w-5" />
               </div>
               <div>
-                <h3 className="text-base font-semibold text-[#142B4A]">OT Infrastructure</h3>
-                <p className="text-xs text-[#64748B]">Industrial SCADA &amp; IoT sensors (OT-ICS &amp; ToN_IoT)</p>
+                <h3 className="text-base font-semibold text-slate-100">OT Infrastructure</h3>
+                <p className="text-xs text-slate-400">OT-ICS &amp; ToN_IoT Telemetry</p>
               </div>
             </div>
-            <StatusBadge label={otOnline ? "Active" : "Loading"} tone={otOnline ? "safe" : "warn"} />
+            <StatusBadge label={otOnline ? "Active" : "Loading"} variant={otOnline ? "emerald" : "amber"} />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            <div className="rounded-lg border border-[#DCE4ED] bg-[#F5F7FA] p-3">
-              <div className="text-xs text-[#64748B]">OT Alerts Logged</div>
-              <div className="mt-1 text-2xl font-semibold tabular-nums text-[#172B43]">
+            <div className="rounded-lg border border-slate-800 bg-[#090d16] p-3">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400">OT Alerts</div>
+              <div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-100">
                 {summary.ot_alerts ?? 0}
               </div>
             </div>
-            <div className="rounded-lg border border-[#DCE4ED] bg-[#F5F7FA] p-3">
-              <div className="text-xs text-[#64748B]">Anomalies Flagged</div>
-              <div className="mt-1 text-2xl font-semibold tabular-nums text-[#D99524]">
-                {summary.unknown_anomalies ?? 0}
+            <div className="rounded-lg border border-slate-800 bg-[#090d16] p-3">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400">OT Critical</div>
+              <div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-amber-400">
+                {summary.ot_critical_count ?? 0}
               </div>
             </div>
           </div>
+
+          {otBenchmarkResult && (
+            <div className="rounded-lg border border-teal-500/25 bg-teal-500/5 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+              <span className="text-slate-300">
+                Last OT Scan: <strong>{otBenchmarkResult.benign_count}</strong> normal ·{" "}
+                <strong className="text-amber-300">
+                  {otBenchmarkResult.known_attack_count + otBenchmarkResult.unknown_anomaly_count}
+                </strong>{" "}
+                flagged ({otBenchmarkResult.total_flows} rows)
+              </span>
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  disabled={openingReportKey === "ot-benchmark"}
+                  onClick={() =>
+                    openAnalysisReport({
+                      key: "ot-benchmark",
+                      reportId: otBenchmarkResult.report_id,
+                      fallbackBatch: otBenchmarkResult,
+                      label: otBenchmarkResult.filename || otBenchmarkResult.dataset_source,
+                    })
+                  }
+                  className="text-slate-200 hover:text-white font-medium disabled:opacity-60"
+                >
+                  {openingReportKey === "ot-benchmark" ? "Opening..." : "Open Report"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => inspectBatchScan(otBenchmarkResult, "Last OT Benchmark Scan")}
+                  className="text-teal-400 hover:text-teal-300 font-semibold"
+                >
+                  Inspect
+                </button>
+              </div>
+            </div>
+          )}
 
           {canAnalyze && (
             <button
               type="button"
-              disabled={scanningSample || uploadingCsv}
-              onClick={() => runQuickScan("ton_iot_modbus")}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-[#142B4A] bg-[#FFFFFF] hover:bg-[#EAF1F8] disabled:opacity-60 px-4 py-2 text-xs font-semibold text-[#142B4A] transition-colors"
+              disabled={scanningOt}
+              onClick={runOtBenchmarkScan}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-teal-500/40 bg-teal-500/15 hover:bg-teal-500/25 disabled:opacity-60 px-4 py-2.5 text-xs font-semibold text-teal-200 transition-colors"
             >
               <Play className="h-3.5 w-3.5" />
-              {scanningSample ? "Scanning..." : "Scan OT Benchmark Sample"}
+              {scanningOt ? "Scanning OT Benchmark..." : "Scan OT Benchmark Sample"}
             </button>
           )}
         </Panel>
@@ -439,22 +724,22 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
 
       {/* Dynamic CSV Upload Panel */}
       {canAnalyze && (
-        <Panel className="border-[#142B4A]/25">
+        <Panel>
           <PanelHeader
-            title="Upload CSV Dataset for Detailed Analysis"
-            subtitle="Supports UNSW-NB15, CIC-IDS2017, OT-ICS, and all 7 ToN_IoT telemetry streams (up to 2,000 rows per upload)."
+            title="Dynamic CSV Upload & Analysis"
+            subtitle="All valid rows in the uploaded IT or OT CSV file are processed with batched ML/DL inference."
             action={
               <StatusBadge
-                label={uploadingCsv ? "Analysing File..." : "IT & OT CSV Supported"}
-                tone={uploadingCsv ? "warn" : "navy"}
+                label={uploadingCsv ? "Analysing File..." : "Full-File Inference"}
+                variant={uploadingCsv ? "amber" : "blue"}
               />
             }
           />
           <form onSubmit={handleCsvUpload} className="p-5 space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
               <div className="md:col-span-5">
-                <label htmlFor="csv-file-input" className="block text-xs font-medium text-[#172B43] mb-1.5">
-                  Choose CSV File
+                <label htmlFor="csv-file-input" className="block text-xs font-medium text-slate-300 mb-1.5">
+                  CSV File
                 </label>
                 <input
                   id="csv-file-input"
@@ -465,12 +750,12 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
                     setSelectedFile(e.target.files?.[0] || null);
                     setUploadError(null);
                   }}
-                  className="w-full rounded-lg border border-[#DCE4ED] bg-[#F5F7FA] px-3 py-2 text-xs text-[#172B43] file:mr-3 file:rounded-md file:border-0 file:bg-[#142B4A] file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-[#FFFFFF] hover:file:bg-[#243F60]"
+                  className="w-full rounded-lg border border-slate-800 bg-[#090d16] px-3 py-2 text-xs text-slate-300 file:mr-3 file:rounded-md file:border-0 file:bg-blue-600 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-white hover:file:bg-blue-500"
                 />
               </div>
 
               <div className="md:col-span-5">
-                <label htmlFor="csv-dataset-type" className="block text-xs font-medium text-[#172B43] mb-1.5">
+                <label htmlFor="csv-dataset-type" className="block text-xs font-medium text-slate-300 mb-1.5">
                   Dataset Format
                 </label>
                 <select
@@ -480,8 +765,8 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
                     setSelectedDatasetType(e.target.value);
                     setNeedsManualSelection(false);
                   }}
-                  className={`w-full rounded-lg border bg-[#FFFFFF] px-3 py-2.5 text-xs text-[#172B43] ${
-                    needsManualSelection ? "border-[#D99524] ring-2 ring-[#D99524]/20" : "border-[#DCE4ED]"
+                  className={`w-full rounded-lg border bg-[#090d16] px-3 py-2.5 text-xs text-slate-200 ${
+                    needsManualSelection ? "border-amber-500" : "border-slate-800"
                   }`}
                 >
                   {DATASET_TYPE_OPTIONS.map((opt) => (
@@ -496,7 +781,7 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
                 <button
                   type="submit"
                   disabled={uploadingCsv || !selectedFile}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#142B4A] hover:bg-[#243F60] disabled:opacity-50 px-4 py-2.5 text-xs font-semibold text-[#FFFFFF] transition-colors"
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-4 py-2.5 text-xs font-semibold text-white transition-colors"
                 >
                   <FileUp className="h-4 w-4" />
                   {uploadingCsv ? "Analysing..." : "Upload CSV"}
@@ -505,15 +790,22 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
             </div>
 
             {selectedFile && !uploadingCsv && (
-              <div className="text-xs text-[#64748B]">
-                Selected: <strong className="text-[#172B43]">{selectedFile.name}</strong> ({formatBytes(selectedFile.size)})
+              <div className="text-xs text-slate-400">
+                Selected: <strong className="text-slate-200">{selectedFile.name}</strong> ({formatBytes(selectedFile.size)})
+              </div>
+            )}
+
+            {uploadingCsv && (
+              <div className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-4 py-2.5 text-xs text-blue-200">
+                Validating schema and running batched inference on all records in{" "}
+                <strong>{selectedFile?.name}</strong>...
               </div>
             )}
 
             {uploadError && (
               <div
                 role="alert"
-                className="rounded-xl border border-[#D9534F]/40 bg-[#FDF0F0] p-4 text-xs text-[#B53935] space-y-1"
+                className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-xs text-rose-300 space-y-1"
               >
                 <div className="font-semibold">Unable to analyse uploaded file</div>
                 <p>{uploadError}</p>
@@ -522,37 +814,47 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
           </form>
 
           {uploadHistory.length > 0 && (
-            <div className="border-t border-[#DCE4ED] px-5 py-3.5 bg-[#F5F7FA]/60">
-              <div className="text-xs font-semibold text-[#142B4A] mb-2">Session Upload History</div>
+            <div className="border-t border-slate-800/80 px-5 py-3.5 bg-[#0b101b]">
+              <div className="text-xs font-semibold text-slate-300 mb-2">Session Upload History</div>
+              {actionError && (
+                <div className="mb-2.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                  {actionError}
+                </div>
+              )}
               <div className="space-y-1.5">
                 {uploadHistory.map((item) => (
                   <div
                     key={item.id}
-                    className="rounded-lg border border-[#DCE4ED] bg-[#FFFFFF] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    className="rounded-lg border border-slate-800 bg-[#0f1624] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
                   >
                     <div className="min-w-0">
-                      <span className="font-medium text-[#172B43]">{item.filename}</span>
-                      <span className="ml-2 text-[#64748B]">
+                      <span className="font-medium text-slate-100">{item.filename}</span>
+                      <span className="ml-2 text-slate-400">
                         {item.status === "COMPLETED"
-                          ? `${item.domain} · ${item.totalAnalyzed} rows analysed · ${item.suspiciousCount} flagged`
+                          ? `${item.domain} · ${item.totalAnalyzed} rows · ${item.suspiciousCount} flagged`
                           : item.errorMessage}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
                       <StatusBadge
                         label={item.status}
-                        tone={item.status === "COMPLETED" ? "safe" : "critical"}
+                        variant={item.status === "COMPLETED" ? "emerald" : "rose"}
                       />
-                      {item.status === "COMPLETED" && item.result && (
+                      {item.status === "COMPLETED" && (
                         <button
                           type="button"
-                          onClick={() => {
-                            setUploadError(null);
-                            resetViewForNewBatch(item.result!);
-                          }}
-                          className="text-xs font-semibold text-[#142B4A] hover:underline"
+                          disabled={openingReportKey === item.id}
+                          onClick={() =>
+                            openAnalysisReport({
+                              key: item.id,
+                              reportId: item.report_id,
+                              fallbackBatch: item.result,
+                              label: item.filename,
+                            })
+                          }
+                          className="text-xs font-semibold text-blue-400 hover:text-blue-300 disabled:opacity-60"
                         >
-                          Open Report
+                          {openingReportKey === item.id ? "Opening..." : "Open Report"}
                         </button>
                       )}
                     </div>
@@ -565,58 +867,63 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
       )}
 
       {/* =====================================================================
-          8-PART STRUCTURED DATASET ANALYSIS & RECORD INVESTIGATION REPORT
+          DETAILED ANALYSIS REPORT (Dataset Overview, Stats, Distribution,
+          Record-Level Analysis & Interactive Investigation Details)
           ===================================================================== */}
       {activeBatch && (
-        <div className="space-y-6">
-          {/* 1. Dataset Overview & 3. Overall Detection Results */}
+        <div ref={reportRef} className="space-y-6">
+          {/* Dataset Overview & Overall Detection Results */}
           <Panel>
             <PanelHeader
-              title="1. Dataset Overview &amp; Overall Detection Results"
+              title="Dataset Overview & Overall Detection Results"
               subtitle={`${activeBatch.filename || activeBatch.dataset_source} · ${detectionMethodLabel(activeBatch.detection_method)}`}
               action={
                 <div className="flex flex-wrap gap-2">
-                  <StatusBadge label={`${activeBatch.domain} Domain`} tone="navy" />
-                  <StatusBadge label={activeBatch.processing_status || "COMPLETED"} tone="safe" />
+                  <StatusBadge label={`${activeBatch.domain} Domain`} variant="blue" />
+                  <StatusBadge label={activeBatch.processing_status || "COMPLETED"} variant="emerald" />
                 </div>
               }
             />
             <div className="p-5 space-y-5">
-              {/* Partial analysis disclosure when rows > 2000 */}
-              {profile && profile.records_skipped > 0 && (
-                <div className="rounded-xl border border-[#D99524]/40 bg-[#FDF6E9] px-4 py-3 text-xs text-[#A36D12]">
-                  Partial file processing applied: analysed the first <strong>{profile.records_analyzed}</strong> records out of{" "}
-                  <strong>{profile.total_rows_in_file}</strong> rows ({profile.records_skipped} skipped due to the 2,000-row per-upload limit).
+              {activeBatch.skipped_reasons && activeBatch.skipped_reasons.length > 0 && (
+                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200 space-y-1">
+                  <div className="font-semibold">
+                    Skipped {profile?.records_skipped || activeBatch.skipped_reasons.length} invalid record(s):
+                  </div>
+                  <ul className="list-disc pl-5 space-y-0.5 text-amber-300/90">
+                    {activeBatch.skipped_reasons.map((r, idx) => (
+                      <li key={idx}>{r}</li>
+                    ))}
+                  </ul>
                 </div>
               )}
 
-              {/* Prominent Overall Threat Summary */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                <div className="rounded-xl border border-[#DCE4ED] bg-[#F5F7FA] p-4">
-                  <div className="text-xs text-[#64748B]">Records Analysed</div>
-                  <div className="mt-1 text-2xl font-semibold tabular-nums text-[#142B4A]">
+                <div className="rounded-xl border border-slate-800 bg-[#090d16] p-4">
+                  <div className="text-xs text-slate-400">Records Analysed</div>
+                  <div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-blue-400">
                     {activeBatch.total_flows}
                   </div>
                 </div>
-                <div className="rounded-xl border border-[#24845A]/30 bg-[#EBF7F1] p-4">
-                  <div className="text-xs text-[#1D6B49]">Normal Records</div>
-                  <div className="mt-1 text-2xl font-semibold tabular-nums text-[#24845A]">
+                <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-4">
+                  <div className="text-xs text-emerald-300">Normal Records</div>
+                  <div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-emerald-400">
                     {activeBatch.benign_count}
                   </div>
                 </div>
-                <div className="rounded-xl border border-[#D9534F]/30 bg-[#FDF0F0] p-4">
-                  <div className="text-xs text-[#B53935]">Suspicious / Anomalous</div>
-                  <div className="mt-1 text-2xl font-semibold tabular-nums text-[#D9534F]">
+                <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 p-4">
+                  <div className="text-xs text-rose-300">Suspicious / Anomalous</div>
+                  <div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-rose-400">
                     {suspiciousTotal}
                   </div>
                 </div>
-                <div className="rounded-xl border border-[#DCE4ED] bg-[#EAF1F8] p-4">
-                  <div className="text-xs text-[#243F60]">
+                <div className="rounded-xl border border-slate-800 bg-[#090d16] p-4">
+                  <div className="text-xs text-slate-400">
                     {activeBatch.detection_method === "UNSUPERVISED_ANOMALY"
                       ? "Attack Classification"
                       : "Malicious Classifications"}
                   </div>
-                  <div className="mt-1 text-2xl font-semibold tabular-nums text-[#142B4A]">
+                  <div className="mt-1 font-mono text-2xl font-semibold tabular-nums text-teal-400">
                     {activeBatch.detection_method === "UNSUPERVISED_ANOMALY"
                       ? "N/A"
                       : activeBatch.known_attack_count}
@@ -624,50 +931,53 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
                 </div>
               </div>
 
-              {/* Dataset Overview Metadata Grid */}
               {profile && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-3 pt-1 text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-3 text-xs">
                   {[
                     { label: "Filename", value: profile.filename },
-                    { label: "Detected Dataset", value: profile.detected_dataset_type },
-                    { label: "Classification", value: `${profile.domain} Infrastructure` },
+                    { label: "Dataset Type", value: profile.detected_dataset_type },
+                    { label: "Domain", value: `${profile.domain} Infrastructure` },
                     { label: "File Size", value: formatBytes(profile.file_size_bytes) },
-                    { label: "Total Rows / Columns", value: `${profile.total_rows_in_file} rows × ${profile.num_columns} cols` },
-                    { label: "Records Analysed", value: String(profile.records_analyzed) },
-                    { label: "Records Skipped", value: String(profile.records_skipped) },
+                    { label: "Rows × Columns", value: `${profile.total_rows_in_file} × ${profile.num_columns}` },
+                    { label: "Analysed", value: String(profile.records_analyzed) },
+                    { label: "Skipped", value: String(profile.records_skipped) },
                     { label: "Missing Values", value: String(profile.missing_values_total) },
                     { label: "Duplicate Rows", value: String(profile.duplicate_rows) },
                     { label: "Model Used", value: activeBatch.model_used || "N/A" },
                   ].map((meta) => (
-                    <div
-                      key={meta.label}
-                      className="rounded-lg border border-[#DCE4ED] bg-[#FFFFFF] p-3"
-                    >
-                      <div className="text-[11px] text-[#64748B]">{meta.label}</div>
-                      <div className="mt-0.5 font-medium text-[#172B43] truncate" title={meta.value}>
+                    <div key={meta.label} className="rounded-lg border border-slate-800 bg-[#0b101b] p-3">
+                      <div className="text-[11px] text-slate-500">{meta.label}</div>
+                      <div className="mt-0.5 font-medium text-slate-200 truncate" title={meta.value}>
                         {meta.value}
                       </div>
                     </div>
                   ))}
                 </div>
               )}
+
+              {activeBatch.batch_explanation?.summary && (
+                <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 px-4 py-3 text-xs text-slate-200 leading-relaxed space-y-1">
+                  <div className="font-semibold text-blue-300">Analysis Summary</div>
+                  <p>{activeBatch.batch_explanation.summary}</p>
+                </div>
+              )}
             </div>
           </Panel>
 
-          {/* 2. Dataset Statistics & 4. Threat Distribution */}
+          {/* Dataset Statistics & Threat Distribution */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <Panel>
               <PanelHeader
-                title="2. Dataset Statistics &amp; Feature Profile"
-                subtitle={`${profile?.num_columns || 0} columns inspected from the uploaded dataset.`}
+                title="Dataset Statistics & Feature Profile"
+                subtitle={`${profile?.num_columns || 0} columns profiled from this dataset.`}
                 action={
                   profile && (
                     <button
                       type="button"
                       onClick={() => setShowFeaturesTable((prev) => !prev)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#DCE4ED] bg-[#F5F7FA] hover:bg-[#EAF1F8] px-3 py-1.5 text-xs font-medium text-[#142B4A]"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-[#090d16] hover:bg-slate-800/70 px-3 py-1.5 text-xs font-medium text-slate-200"
                     >
-                      {showFeaturesTable ? "Hide Features" : "Inspect All Features"}
+                      {showFeaturesTable ? "Hide All Features" : "Inspect All Features"}
                       {showFeaturesTable ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                     </button>
                   )
@@ -675,82 +985,77 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
               />
               <div className="p-5 space-y-4">
                 {profile && (
-                  <div className="grid grid-cols-3 gap-3 text-xs">
-                    <div className="rounded-lg border border-[#DCE4ED] bg-[#F5F7FA] p-3">
-                      <div className="text-[#64748B]">Numeric Features</div>
-                      <div className="mt-1 text-lg font-semibold text-[#172B43]">
-                        {profile.feature_profiles.filter((f) => f.kind === "numeric").length}
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-[#DCE4ED] bg-[#F5F7FA] p-3">
-                      <div className="text-[#64748B]">Categorical / Encoded</div>
-                      <div className="mt-1 text-lg font-semibold text-[#172B43]">
-                        {profile.feature_profiles.filter((f) => f.kind === "categorical").length}
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-[#DCE4ED] bg-[#F5F7FA] p-3">
-                      <div className="text-[#64748B]">Duplicates</div>
-                      <div className="mt-1 text-lg font-semibold text-[#172B43]">
-                        {profile.duplicate_rows}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Highlight top 4 key feature summaries cleanly */}
-                {profile && (
-                  <div className="space-y-2">
-                    <div className="text-xs font-semibold text-[#142B4A]">
-                      Sample Feature Statistics
-                    </div>
-                    {profile.feature_profiles.slice(0, 4).map((fp) => (
-                      <div
-                        key={fp.name}
-                        className="rounded-lg border border-[#DCE4ED] bg-[#F5F7FA] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
-                      >
-                        <div>
-                          <span className="font-medium text-[#172B43]">{fp.name}</span>
-                          <span className="ml-2 text-[#64748B]">({fp.data_type})</span>
+                  <>
+                    <div className="grid grid-cols-3 gap-3 text-xs">
+                      <div className="rounded-lg border border-slate-800 bg-[#090d16] p-3">
+                        <div className="text-slate-400">Numeric</div>
+                        <div className="mt-1 font-mono text-lg font-semibold text-slate-100">
+                          {profile.feature_profiles.filter((f) => f.kind === "numeric").length}
                         </div>
-                        {fp.kind === "numeric" ? (
-                          <div className="text-[#64748B] tabular-nums">
-                            Min {fp.min ?? "N/A"} · Avg {fp.mean ?? "N/A"} · Max {fp.max ?? "N/A"}
-                          </div>
-                        ) : (
-                          <div className="text-[#64748B]">
-                            {fp.distinct_count} distinct ·{" "}
-                            {fp.top_values
-                              .slice(0, 2)
-                              .map((tv) => `${tv.value} (${tv.pct}%)`)
-                              .join(", ")}
-                          </div>
-                        )}
                       </div>
-                    ))}
-                  </div>
+                      <div className="rounded-lg border border-slate-800 bg-[#090d16] p-3">
+                        <div className="text-slate-400">Categorical</div>
+                        <div className="mt-1 font-mono text-lg font-semibold text-slate-100">
+                          {profile.feature_profiles.filter((f) => f.kind === "categorical").length}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-slate-800 bg-[#090d16] p-3">
+                        <div className="text-slate-400">Duplicates</div>
+                        <div className="mt-1 font-mono text-lg font-semibold text-slate-100">
+                          {profile.duplicate_rows}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      {profile.feature_profiles.slice(0, 5).map((fp) => (
+                        <div
+                          key={fp.name}
+                          className="rounded-lg border border-slate-800 bg-[#0b101b] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        >
+                          <div>
+                            <span className="font-medium text-slate-200">{fp.name}</span>
+                            <span className="ml-2 text-slate-500">({fp.data_type})</span>
+                          </div>
+                          {fp.kind === "numeric" ? (
+                            <div className="font-mono text-slate-400 tabular-nums">
+                              Min {fp.min ?? "N/A"} · Avg {fp.mean ?? "N/A"} · Max {fp.max ?? "N/A"}
+                            </div>
+                          ) : (
+                            <div className="text-slate-400">
+                              {fp.distinct_count} distinct ·{" "}
+                              {fp.top_values
+                                .slice(0, 2)
+                                .map((tv) => `${tv.value} (${tv.pct}%)`)
+                                .join(", ")}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </>
                 )}
               </div>
             </Panel>
 
-            {/* 4. Threat Distribution */}
             <Panel>
               <PanelHeader
-                title="4. Threat &amp; Activity Distribution"
-                subtitle="Breakdown of normal, malicious, anomalous, and severity counts."
+                title="Threat & Activity Distribution"
+                subtitle="Observed classification, anomaly, and severity breakdown."
               />
               <div className="p-5 space-y-4">
                 {[
                   {
                     label: "Normal Behaviour",
                     count: activeBatch.benign_count,
-                    color: "bg-[#24845A]",
+                    color: "bg-emerald-500",
                   },
                   ...(activeBatch.detection_method !== "UNSUPERVISED_ANOMALY"
                     ? [
                         {
                           label: "Supervised Malicious Classifications",
                           count: activeBatch.known_attack_count,
-                          color: "bg-[#D9534F]",
+                          color: "bg-rose-500",
                         },
                       ]
                     : []),
@@ -760,7 +1065,7 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
                         ? "Unsupervised Anomalies"
                         : "Unknown Anomalies (Unsupervised)",
                     count: activeBatch.unknown_anomaly_count,
-                    color: "bg-[#D99524]",
+                    color: "bg-amber-500",
                   },
                 ].map((bar) => {
                   const pct =
@@ -770,40 +1075,40 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
                   return (
                     <div key={bar.label} className="space-y-1">
                       <div className="flex justify-between text-xs">
-                        <span className="text-[#172B43]">{bar.label}</span>
-                        <span className="font-medium tabular-nums text-[#64748B]">
+                        <span className="text-slate-200">{bar.label}</span>
+                        <span className="font-mono tabular-nums text-slate-400">
                           {bar.count} ({pct.toFixed(1)}%)
                         </span>
                       </div>
-                      <div className="h-2.5 rounded-full bg-[#EAF1F8] overflow-hidden">
+                      <div className="h-2 rounded-full bg-slate-800 overflow-hidden">
                         <div className={`h-full rounded-full ${bar.color}`} style={{ width: `${pct}%` }} />
                       </div>
                     </div>
                   );
                 })}
 
-                <div className="pt-3 border-t border-[#DCE4ED] space-y-2">
-                  <div className="text-xs font-semibold text-[#142B4A]">Severity Distribution</div>
+                <div className="pt-3 border-t border-slate-800 space-y-2">
+                  <div className="text-xs font-semibold text-slate-200">Severity Distribution</div>
                   <div className="flex flex-wrap gap-2">
                     {Object.entries(activeBatch.severity_breakdown).map(([sev, cnt]) => (
-                      <StatusBadge key={sev} label={`${sev}: ${cnt}`} tone={severityTone(sev)} />
+                      <StatusBadge key={sev} label={`${sev}: ${cnt}`} variant={severityVariant(sev)} />
                     ))}
                   </div>
                 </div>
 
-                <div className="pt-2 border-t border-[#DCE4ED] space-y-1.5">
-                  <div className="text-xs font-semibold text-[#142B4A]">
+                <div className="pt-2 border-t border-slate-800 space-y-1.5">
+                  <div className="text-xs font-semibold text-slate-200">
                     {activeBatch.detection_method === "UNSUPERVISED_ANOMALY"
-                      ? "Observed States (No Attack Categories)"
+                      ? "Observed Telemetry States"
                       : "Detected Categories"}
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {Object.entries(activeBatch.class_breakdown).map(([cls, cnt]) => (
                       <span
                         key={cls}
-                        className="rounded-md border border-[#DCE4ED] bg-[#F5F7FA] px-2.5 py-1 text-xs text-[#172B43]"
+                        className="rounded-md border border-slate-800 bg-[#090d16] px-2.5 py-1 text-xs text-slate-300"
                       >
-                        {cls}: <strong>{cnt}</strong>
+                        {cls}: <strong className="text-slate-100">{cnt}</strong>
                       </span>
                     ))}
                   </div>
@@ -821,7 +1126,7 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
               />
               <div className="overflow-x-auto max-h-80">
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-[#DCE4ED] bg-[#F5F7FA] text-[#64748B]">
+                  <thead className="border-b border-slate-800 bg-[#090d16] text-slate-400">
                     <tr>
                       <th className="py-2.5 px-4 font-medium">Feature</th>
                       <th className="py-2.5 px-4 font-medium">Type</th>
@@ -831,19 +1136,19 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
                       <th className="py-2.5 px-4 font-medium">Average / Distribution</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#DCE4ED]">
+                  <tbody className="divide-y divide-slate-800/70">
                     {profile.feature_profiles.map((fp) => (
-                      <tr key={fp.name} className="hover:bg-[#F5F7FA]">
-                        <td className="py-2.5 px-4 font-medium text-[#172B43]">{fp.name}</td>
-                        <td className="py-2.5 px-4 text-[#64748B]">{fp.data_type}</td>
-                        <td className="py-2.5 px-4 tabular-nums text-[#64748B]">{fp.missing_count}</td>
-                        <td className="py-2.5 px-4 tabular-nums text-[#64748B]">
+                      <tr key={fp.name} className="hover:bg-slate-800/30">
+                        <td className="py-2.5 px-4 font-medium text-slate-200">{fp.name}</td>
+                        <td className="py-2.5 px-4 text-slate-400">{fp.data_type}</td>
+                        <td className="py-2.5 px-4 font-mono tabular-nums text-slate-400">{fp.missing_count}</td>
+                        <td className="py-2.5 px-4 font-mono tabular-nums text-slate-400">
                           {fp.kind === "numeric" ? fp.min ?? "—" : "—"}
                         </td>
-                        <td className="py-2.5 px-4 tabular-nums text-[#64748B]">
+                        <td className="py-2.5 px-4 font-mono tabular-nums text-slate-400">
                           {fp.kind === "numeric" ? fp.max ?? "—" : "—"}
                         </td>
-                        <td className="py-2.5 px-4 text-[#172B43]">
+                        <td className="py-2.5 px-4 text-slate-300">
                           {fp.kind === "numeric"
                             ? fp.mean ?? "—"
                             : `${fp.distinct_count} distinct: ${fp.top_values
@@ -859,45 +1164,10 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
             </Panel>
           )}
 
-          {/* 6. Why Was This Activity Flagged? */}
-          {activeBatch.batch_explanation && (
-            <Panel className="border-[#142B4A]/25">
-              <PanelHeader
-                title="Why Was This Activity Flagged?"
-                subtitle={`Evidence-based explanation using actual ${activeBatch.batch_explanation.model_used} outputs.`}
-              />
-              <div className="p-5 space-y-4 text-sm text-[#172B43]">
-                <p className="leading-relaxed">{activeBatch.batch_explanation.summary}</p>
-
-                {activeBatch.batch_explanation.top_recurring_features.length > 0 && (
-                  <div className="space-y-2">
-                    <div className="text-xs font-semibold text-[#142B4A]">
-                      Most Frequent Unusual Features Across Flagged Records
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {activeBatch.batch_explanation.top_recurring_features.map((rf) => (
-                        <StatusBadge
-                          key={rf.feature}
-                          label={`${rf.feature} (${rf.flagged_records} flagged rows)`}
-                          tone="navy"
-                        />
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <div className="rounded-lg border border-[#DCE4ED] bg-[#F5F7FA] px-4 py-3 text-xs text-[#64748B]">
-                  {activeBatch.batch_explanation.limitation_note}{" "}
-                  {activeBatch.scientific_disclaimer}
-                </div>
-              </div>
-            </Panel>
-          )}
-
-          {/* 7. Interactive Investigation Details View (opens when a record is selected) */}
+          {/* Interactive Investigation Details View */}
           {selectedRecord && (
             <div ref={investigationRef}>
-              <Panel className="border-2 border-[#142B4A]">
+              <Panel className="border-blue-500/50">
                 <PanelHeader
                   title={`Investigation Details — Record #${selectedRecord.row_number ?? "?"}`}
                   subtitle={`${selectedRecord.predicted_class} · ${selectedRecord.model_used}`}
@@ -909,7 +1179,7 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
                             type="button"
                             disabled={flaggedPos <= 0}
                             onClick={() => openRecordInvestigation(flaggedIndices[flaggedPos - 1])}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#DCE4ED] bg-[#FFFFFF] hover:bg-[#F5F7FA] disabled:opacity-40 px-2.5 py-1.5 text-xs font-medium text-[#142B4A]"
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-[#090d16] hover:bg-slate-800 disabled:opacity-40 px-2.5 py-1.5 text-xs font-medium text-slate-200"
                           >
                             <ChevronLeft className="h-3.5 w-3.5" />
                             Prev Flagged
@@ -918,7 +1188,7 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
                             type="button"
                             disabled={flaggedPos >= flaggedIndices.length - 1}
                             onClick={() => openRecordInvestigation(flaggedIndices[flaggedPos + 1])}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#DCE4ED] bg-[#FFFFFF] hover:bg-[#F5F7FA] disabled:opacity-40 px-2.5 py-1.5 text-xs font-medium text-[#142B4A]"
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-[#090d16] hover:bg-slate-800 disabled:opacity-40 px-2.5 py-1.5 text-xs font-medium text-slate-200"
                           >
                             Next Flagged
                             <ChevronRight className="h-3.5 w-3.5" />
@@ -928,7 +1198,7 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
                       <button
                         type="button"
                         onClick={() => setSelectedRecordIdx(null)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#142B4A] hover:bg-[#243F60] px-3 py-1.5 text-xs font-semibold text-[#FFFFFF]"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 px-3 py-1.5 text-xs font-semibold text-white"
                       >
                         <ArrowLeft className="h-3.5 w-3.5" />
                         Back to Analysis
@@ -938,45 +1208,44 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
                 />
 
                 <div className="p-5 space-y-5">
-                  {/* Top Summary Pills */}
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-                    <div className="rounded-lg border border-[#DCE4ED] bg-[#F5F7FA] p-3">
-                      <div className="text-[#64748B]">Original CSV Row</div>
-                      <div className="mt-1 text-base font-semibold text-[#142B4A]">
+                    <div className="rounded-lg border border-slate-800 bg-[#090d16] p-3">
+                      <div className="text-slate-400">Original CSV Row</div>
+                      <div className="mt-1 font-mono text-base font-semibold text-blue-400">
                         Row #{selectedRecord.row_number ?? "N/A"}
                       </div>
                     </div>
-                    <div className="rounded-lg border border-[#DCE4ED] bg-[#F5F7FA] p-3">
-                      <div className="text-[#64748B]">Detection Status</div>
+                    <div className="rounded-lg border border-slate-800 bg-[#090d16] p-3">
+                      <div className="text-slate-400">Detection Status</div>
                       <div className="mt-1">
                         <StatusBadge
                           label={recordStatusLabel(selectedRecord, activeBatch.detection_method)}
-                          tone={
+                          variant={
                             selectedRecord.detection_category === "KNOWN_ATTACK"
-                              ? "critical"
+                              ? "rose"
                               : selectedRecord.detection_category === "UNKNOWN_ANOMALY"
-                              ? "warn"
-                              : "safe"
+                              ? "amber"
+                              : "emerald"
                           }
                         />
                       </div>
                     </div>
-                    <div className="rounded-lg border border-[#DCE4ED] bg-[#F5F7FA] p-3">
-                      <div className="text-[#64748B]">Severity Level</div>
+                    <div className="rounded-lg border border-slate-800 bg-[#090d16] p-3">
+                      <div className="text-slate-400">Severity Level</div>
                       <div className="mt-1">
                         <StatusBadge
                           label={selectedRecord.threat_severity}
-                          tone={severityTone(selectedRecord.threat_severity)}
+                          variant={severityVariant(selectedRecord.threat_severity)}
                         />
                       </div>
                     </div>
-                    <div className="rounded-lg border border-[#DCE4ED] bg-[#F5F7FA] p-3">
-                      <div className="text-[#64748B]">
+                    <div className="rounded-lg border border-slate-800 bg-[#090d16] p-3">
+                      <div className="text-slate-400">
                         {activeBatch.detection_method === "UNSUPERVISED_ANOMALY"
                           ? "Anomaly Score / Threshold"
                           : "Confidence & Anomaly Score"}
                       </div>
-                      <div className="mt-1 font-semibold tabular-nums text-[#172B43]">
+                      <div className="mt-1 font-mono font-semibold tabular-nums text-slate-200">
                         {activeBatch.detection_method === "UNSUPERVISED_ANOMALY"
                           ? `${selectedRecord.anomaly_score} (τ=${selectedRecord.anomaly_threshold})`
                           : `${selectedRecord.confidence_score}% conf · score ${selectedRecord.anomaly_score} (τ=${selectedRecord.anomaly_threshold})`}
@@ -984,90 +1253,96 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
                     </div>
                   </div>
 
-                  {/* Detailed Explanation + Recommended Action */}
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    <div className="rounded-xl border border-[#DCE4ED] bg-[#EAF1F8]/60 p-4 space-y-2">
-                      <div className="text-xs font-semibold text-[#142B4A]">
-                        Why This Record Was Flagged
+                    <div className="rounded-xl border border-blue-500/25 bg-blue-500/5 p-4 space-y-2">
+                      <div className="text-xs font-semibold text-blue-300">
+                        Model Output &amp; Record Evidence
                       </div>
-                      <p className="text-sm text-[#172B43] leading-relaxed">
-                        {selectedRecord.explanation}
+                      <p className="text-sm text-slate-200 leading-relaxed">
+                        {selectedRecord.explanation || "No narrative explanation returned for this record."}
                       </p>
-                      <div className="text-xs text-[#64748B] pt-1">
-                        Method: <strong>{detectionMethodLabel(activeBatch.detection_method)}</strong> · Model:{" "}
-                        <strong>{selectedRecord.model_used}</strong>
+                      <div className="text-xs text-slate-400 pt-1">
+                        Method: <strong className="text-slate-200">{detectionMethodLabel(activeBatch.detection_method)}</strong> · Model:{" "}
+                        <strong className="text-slate-200">{selectedRecord.model_used}</strong>
+                        {selectedRecord.supervised_prediction && (
+                          <>
+                            {" "}
+                            · Supervised Class:{" "}
+                            <strong className="text-slate-200">{selectedRecord.supervised_prediction}</strong>
+                          </>
+                        )}
                         {selectedRecord.methods_agree !== null &&
                           selectedRecord.methods_agree !== undefined && (
                             <>
                               {" "}
                               · Dual-Track Agreement:{" "}
-                              <strong>{selectedRecord.methods_agree ? "Yes (Agreed)" : "No (Single Detector)"}</strong>
+                              <strong className="text-slate-200">
+                                {selectedRecord.methods_agree ? "Yes (Agreed)" : "No (Single Detector)"}
+                              </strong>
                             </>
                           )}
                       </div>
                     </div>
 
-                    <div className="rounded-xl border border-[#DCE4ED] bg-[#F5F7FA] p-4 space-y-2">
-                      <div className="text-xs font-semibold text-[#142B4A]">
-                        Recommended Investigation Action
+                    <div className="rounded-xl border border-slate-800 bg-[#0b101b] p-4 space-y-2">
+                      <div className="text-xs font-semibold text-teal-300">
+                        Recommended Action
                       </div>
-                      <p className="text-sm text-[#172B43] leading-relaxed">
-                        {selectedRecord.recommended_action}
+                      <p className="text-sm text-slate-300 leading-relaxed">
+                        {selectedRecord.recommended_action || "Monitor record within standard baseline telemetry; no automated remediation required."}
                       </p>
                       {selectedRecord.ground_truth_label && (
-                        <div className="text-xs text-[#64748B] pt-1">
-                          Source File Label / Meta: <strong>{selectedRecord.ground_truth_label}</strong>
+                        <div className="text-xs text-slate-400 pt-1">
+                          Source File Label / Meta: <strong className="text-slate-200">{selectedRecord.ground_truth_label}</strong>
                         </div>
                       )}
                     </div>
                   </div>
 
-                  {/* Top Unusual / Contributing Feature Values */}
                   {selectedRecord.top_contributing_features &&
                     selectedRecord.top_contributing_features.length > 0 && (
                       <div className="space-y-2.5">
-                        <div className="text-xs font-semibold text-[#142B4A]">
-                          Important Feature Values for Row #{selectedRecord.row_number}
+                        <div className="text-xs font-semibold text-slate-200">
+                          Important Unusual Feature Values (Row #{selectedRecord.row_number})
                         </div>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                           {selectedRecord.top_contributing_features.map((feat) => (
                             <div
                               key={feat.feature}
-                              className="rounded-lg border border-[#DCE4ED] bg-[#FFFFFF] px-3.5 py-2.5 text-xs"
+                              className="rounded-lg border border-slate-800 bg-[#090d16] px-3.5 py-2.5 text-xs"
                             >
                               <div className="flex items-center justify-between">
-                                <span className="font-semibold text-[#142B4A]">{feat.feature}</span>
-                                <span className="font-mono font-semibold text-[#172B43]">
+                                <span className="font-semibold text-blue-300">{feat.feature}</span>
+                                <span className="font-mono font-semibold text-slate-100">
                                   {String(feat.value)}
                                 </span>
                               </div>
-                              <div className="mt-1 text-[#64748B]">{feat.interpretation}</div>
+                              <div className="mt-1 text-slate-400">{feat.interpretation}</div>
                             </div>
                           ))}
                         </div>
                       </div>
                     )}
 
-                  {/* Complete Feature Values of Selected Record */}
-                  {selectedRecord.record_features && (
+                  {selectedRecordFeatures && (
                     <div className="space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="text-xs font-semibold text-[#142B4A]">
-                          Complete Feature Values ({Object.keys(selectedRecord.record_features).length} columns)
+                        <div className="text-xs font-semibold text-slate-200">
+                          Complete Record Features ({Object.keys(selectedRecordFeatures).length} columns)
                         </div>
                         <div className="relative w-64">
-                          <Search className="h-3.5 w-3.5 text-[#64748B] absolute left-2.5 top-2" />
+                          <Search className="h-3.5 w-3.5 text-slate-500 absolute left-2.5 top-2" />
                           <input
                             type="text"
                             value={featureSearch}
                             onChange={(e) => setFeatureSearch(e.target.value)}
                             placeholder="Filter feature name..."
-                            className="w-full rounded-lg border border-[#DCE4ED] bg-[#FFFFFF] pl-8 pr-3 py-1 text-xs text-[#172B43]"
+                            className="w-full rounded-lg border border-slate-800 bg-[#090d16] pl-8 pr-3 py-1 text-xs text-slate-200"
                           />
                         </div>
                       </div>
-                      <div className="max-h-64 overflow-y-auto rounded-lg border border-[#DCE4ED] bg-[#F5F7FA] p-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 text-xs">
-                        {Object.entries(selectedRecord.record_features)
+                      <div className="max-h-64 overflow-y-auto rounded-lg border border-slate-800 bg-[#090d16] p-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 text-xs">
+                        {Object.entries(selectedRecordFeatures)
                           .filter(([k]) =>
                             !featureSearch.trim() ||
                             k.toLowerCase().includes(featureSearch.trim().toLowerCase())
@@ -1075,12 +1350,12 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
                           .map(([k, v]) => (
                             <div
                               key={k}
-                              className="rounded border border-[#DCE4ED] bg-[#FFFFFF] px-2.5 py-1.5"
+                              className="rounded border border-slate-800/80 bg-[#0f1624] px-2.5 py-1.5"
                             >
-                              <div className="text-[11px] text-[#64748B] truncate" title={k}>
+                              <div className="text-[11px] text-slate-400 truncate" title={k}>
                                 {k}
                               </div>
-                              <div className="font-mono text-xs text-[#172B43] truncate">
+                              <div className="font-mono text-xs text-slate-100 truncate">
                                 {v === null ? "null" : String(v)}
                               </div>
                             </div>
@@ -1093,27 +1368,43 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
             </div>
           )}
 
-          {/* 5. Searchable & Filterable Record-Level Results Table */}
+          {/* Record-Level Analysis Table (ALL records via pagination, zero 40-row cap) */}
           <Panel>
             <PanelHeader
-              title="5. Record-Level Analysis"
-              subtitle="Click any record below to open its full Investigation Details and exact CSV feature values."
+              title="Record-Level Analysis"
+              subtitle={`Showing all ${indexedFilteredRecords.length} matching records (of ${activeBatch.results.length} analysed). Click any row for complete Investigation Details.`}
               action={
                 <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={sortBy}
+                    onChange={(e) => {
+                      setSortBy(e.target.value as "row" | "severity" | "score");
+                      setCurrentPage(1);
+                    }}
+                    className="rounded-lg border border-slate-800 bg-[#090d16] px-2.5 py-1.5 text-xs text-slate-200"
+                    aria-label="Sort records"
+                  >
+                    <option value="row">Sort: Original Row #</option>
+                    <option value="severity">Sort: Severity</option>
+                    <option value="score">Sort: Anomaly Score</option>
+                  </select>
                   <div className="relative">
-                    <Search className="h-3.5 w-3.5 text-[#64748B] absolute left-2.5 top-2" />
+                    <Search className="h-3.5 w-3.5 text-slate-500 absolute left-2.5 top-2" />
                     <input
                       type="text"
                       value={recordSearch}
-                      onChange={(e) => setRecordSearch(e.target.value)}
+                      onChange={(e) => {
+                        setRecordSearch(e.target.value);
+                        setCurrentPage(1);
+                      }}
                       placeholder="Row # or category..."
-                      className="rounded-lg border border-[#DCE4ED] bg-[#FFFFFF] pl-8 pr-3 py-1.5 text-xs text-[#172B43] w-44"
+                      className="rounded-lg border border-slate-800 bg-[#090d16] pl-8 pr-3 py-1.5 text-xs text-slate-200 w-44"
                     />
                   </div>
                 </div>
               }
             />
-            <div className="px-5 py-3 border-b border-[#DCE4ED] bg-[#F5F7FA] flex flex-wrap gap-2">
+            <div className="px-5 py-3 border-b border-slate-800 bg-[#0b101b] flex flex-wrap gap-2">
               {[
                 { id: "ALL" as const, label: `All (${activeBatch.results.length})` },
                 { id: "FLAGGED" as const, label: `Suspicious / Flagged (${suspiciousTotal})` },
@@ -1134,11 +1425,14 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
                 <button
                   key={flt.id}
                   type="button"
-                  onClick={() => setRecordFilter(flt.id)}
+                  onClick={() => {
+                    setRecordFilter(flt.id);
+                    setCurrentPage(1);
+                  }}
                   className={`rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
                     recordFilter === flt.id
-                      ? "border-[#142B4A] bg-[#142B4A] text-[#FFFFFF]"
-                      : "border-[#DCE4ED] bg-[#FFFFFF] text-[#64748B] hover:text-[#172B43]"
+                      ? "border-blue-500 bg-blue-600 text-white"
+                      : "border-slate-800 bg-[#0f1624] text-slate-400 hover:text-slate-200"
                   }`}
                 >
                   {flt.label}
@@ -1146,14 +1440,14 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
               ))}
             </div>
 
-            <div className="overflow-x-auto max-h-96">
-              {indexedFilteredRecords.length === 0 ? (
-                <div className="p-6 text-center text-sm text-[#64748B]">
+            <div className="overflow-x-auto max-h-[460px]">
+              {pagedRecords.length === 0 ? (
+                <div className="p-6 text-center text-sm text-slate-400">
                   No records match the current filter or search query.
                 </div>
               ) : (
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-[#DCE4ED] bg-[#F5F7FA] text-[#64748B] sticky top-0">
+                  <thead className="border-b border-slate-800 bg-[#090d16] text-slate-400 sticky top-0 z-10">
                     <tr>
                       <th className="py-2.5 px-4 font-medium">Record</th>
                       <th className="py-2.5 px-4 font-medium">Activity / Category</th>
@@ -1161,10 +1455,11 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
                       <th className="py-2.5 px-4 font-medium">Severity</th>
                       <th className="py-2.5 px-4 font-medium">Detection Method</th>
                       <th className="py-2.5 px-4 font-medium">Explanation</th>
+                      <th className="py-2.5 px-4 font-medium text-right">Action</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#DCE4ED]">
-                    {indexedFilteredRecords.slice(0, 150).map(({ item, idx }) => {
+                  <tbody className="divide-y divide-slate-800/70">
+                    {pagedRecords.map(({ item, idx }) => {
                       const isSelected = selectedRecordIdx === idx;
                       const isFlagged = item.detection_category !== "BENIGN";
                       return (
@@ -1173,41 +1468,57 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
                           onClick={() => openRecordInvestigation(idx)}
                           className={`cursor-pointer transition-colors ${
                             isSelected
-                              ? "bg-[#EAF1F8]"
+                              ? "bg-blue-500/15"
                               : isFlagged
-                              ? "bg-[#FDF6E9]/40 hover:bg-[#EAF1F8]/70"
-                              : "hover:bg-[#F5F7FA]"
+                              ? "bg-amber-500/5 hover:bg-blue-500/10"
+                              : "hover:bg-slate-800/35"
                           }`}
                         >
-                          <td className="py-2.5 px-4 font-semibold text-[#142B4A] whitespace-nowrap">
+                          <td className="py-2.5 px-4 font-mono font-semibold text-blue-400 whitespace-nowrap">
                             Row #{item.row_number ?? idx + 1}
                           </td>
-                          <td className="py-2.5 px-4 font-medium text-[#172B43]">
+                          <td className="py-2.5 px-4 font-medium text-slate-200">
                             {item.predicted_class}
                           </td>
                           <td className="py-2.5 px-4">
                             <StatusBadge
                               label={recordStatusLabel(item, activeBatch.detection_method)}
-                              tone={
+                              variant={
                                 item.detection_category === "KNOWN_ATTACK"
-                                  ? "critical"
+                                  ? "rose"
                                   : item.detection_category === "UNKNOWN_ANOMALY"
-                                  ? "warn"
-                                  : "safe"
+                                  ? "amber"
+                                  : "emerald"
                               }
                             />
                           </td>
                           <td className="py-2.5 px-4">
                             <StatusBadge
                               label={item.threat_severity}
-                              tone={severityTone(item.threat_severity)}
+                              variant={severityVariant(item.threat_severity)}
                             />
                           </td>
-                          <td className="py-2.5 px-4 text-[#64748B]">
+                          <td className="py-2.5 px-4 text-slate-400">
                             {detectionMethodLabel(activeBatch.detection_method)}
                           </td>
-                          <td className="py-2.5 px-4 text-[#64748B] max-w-md truncate">
+                          <td className="py-2.5 px-4 text-slate-400 max-w-md truncate">
                             {item.explanation}
+                          </td>
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openRecordInvestigation(idx);
+                              }}
+                              className={`rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                                isSelected
+                                  ? "border-blue-500 bg-blue-600 text-white"
+                                  : "border-blue-500/40 bg-blue-500/10 text-blue-300 hover:bg-blue-500/20"
+                              }`}
+                            >
+                              {isSelected ? "Inspecting" : "Inspect"}
+                            </button>
                           </td>
                         </tr>
                       );
@@ -1216,62 +1527,90 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
                 </table>
               )}
             </div>
-            {indexedFilteredRecords.length > 150 && (
-              <div className="px-5 py-2.5 border-t border-[#DCE4ED] bg-[#F5F7FA] text-xs text-[#64748B]">
-                Showing first 150 matching records. Filter by Suspicious/Flagged or search by Row # to locate specific rows.
+
+            {/* Full Pagination Controls across ALL records */}
+            {indexedFilteredRecords.length > RECORDS_PER_PAGE && (
+              <div className="px-5 py-3 border-t border-slate-800 bg-[#0b101b] flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
+                <div>
+                  Showing {(safePage - 1) * RECORDS_PER_PAGE + 1}–
+                  {Math.min(safePage * RECORDS_PER_PAGE, indexedFilteredRecords.length)} of{" "}
+                  <strong className="text-slate-200">{indexedFilteredRecords.length}</strong> records
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage(1)}
+                    className="rounded border border-slate-800 bg-[#0f1624] px-2.5 py-1 text-slate-300 disabled:opacity-40"
+                  >
+                    First
+                  </button>
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="rounded border border-slate-800 bg-[#0f1624] px-2.5 py-1 text-slate-300 disabled:opacity-40"
+                  >
+                    Prev
+                  </button>
+                  <span className="font-mono text-slate-200">
+                    Page {safePage} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    className="rounded border border-slate-800 bg-[#0f1624] px-2.5 py-1 text-slate-300 disabled:opacity-40"
+                  >
+                    Next
+                  </button>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setCurrentPage(totalPages)}
+                    className="rounded border border-slate-800 bg-[#0f1624] px-2.5 py-1 text-slate-300 disabled:opacity-40"
+                  >
+                    Last
+                  </button>
+                </div>
               </div>
             )}
           </Panel>
-
-          {/* 8. Recommended Investigation */}
-          {activeBatch.recommended_actions && activeBatch.recommended_actions.length > 0 && (
-            <Panel>
-              <PanelHeader
-                title="8. Recommended Investigation"
-                subtitle="Next steps grounded strictly in the observed model results."
-              />
-              <ul className="p-5 space-y-2 text-sm text-[#172B43] list-disc pl-9">
-                {activeBatch.recommended_actions.map((act, i) => (
-                  <li key={i}>{act}</li>
-                ))}
-              </ul>
-            </Panel>
-          )}
         </div>
       )}
 
-      {/* Recent Persisted Security Alerts */}
+      {/* Recent Persisted Security Alerts (ALL displays both IT and OT) */}
       <Panel>
         <PanelHeader
           title="Recent Security Alerts"
-          subtitle="Latest IT and OT alerts stored in MySQL."
+          subtitle="Live IT and OT alerts stored in MySQL."
           action={
             <div className="flex gap-1.5">
               {(["ALL", "IT", "OT"] as const).map((f) => (
                 <button
                   key={f}
                   type="button"
-                  onClick={() => setDomainFilter(f)}
+                  onClick={() => handleDomainFilterChange(f)}
                   className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
                     domainFilter === f
-                      ? "border-[#142B4A] bg-[#142B4A] text-[#FFFFFF]"
-                      : "border-[#DCE4ED] bg-[#FFFFFF] text-[#64748B] hover:text-[#172B43]"
+                      ? "border-blue-500 bg-blue-600 text-white"
+                      : "border-slate-800 bg-[#090d16] text-slate-400 hover:text-slate-200"
                   }`}
                 >
-                  {f === "ALL" ? "All" : `${f} Only`}
+                  {f === "ALL" ? "All (IT + OT)" : `${f} Only`}
                 </button>
               ))}
             </div>
           }
         />
-        <div className="overflow-x-auto max-h-72">
+        <div className="overflow-x-auto max-h-80">
           {alerts.length === 0 ? (
-            <div className="p-6 text-center text-sm text-[#64748B]">
-              No security alerts recorded yet.
+            <div className="p-6 text-center text-sm text-slate-400">
+              No security alerts recorded for {domainFilter === "ALL" ? "IT or OT" : domainFilter} yet.
             </div>
           ) : (
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-[#DCE4ED] bg-[#F5F7FA] text-[#64748B]">
+              <thead className="border-b border-slate-800 bg-[#090d16] text-slate-400 sticky top-0">
                 <tr>
                   <th className="py-2.5 px-4 font-medium">Network</th>
                   <th className="py-2.5 px-4 font-medium">Finding</th>
@@ -1280,24 +1619,24 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
                   <th className="py-2.5 px-4 font-medium">Time</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#DCE4ED]">
-                {alerts.slice(0, 12).map((a) => (
-                  <tr key={a.alert_id} className="hover:bg-[#F5F7FA]">
+              <tbody className="divide-y divide-slate-800/70">
+                {alerts.map((a) => (
+                  <tr key={a.alert_id} className="hover:bg-slate-800/35">
                     <td className="py-2.5 px-4">
                       <StatusBadge
-                        label={a.domain === "OT" ? "OT" : "IT"}
-                        tone={a.domain === "OT" ? "navy" : "muted"}
+                        label={a.domain}
+                        variant={a.domain === "OT" ? "teal" : "blue"}
                       />
                     </td>
-                    <td className="py-2.5 px-4 text-[#172B43]">
+                    <td className="py-2.5 px-4 text-slate-200">
                       <span className="font-medium">{categoryLabel(a.detection_category)}</span>
-                      <span className="text-[#64748B]"> · {a.predicted_class}</span>
+                      <span className="text-slate-400"> · {a.predicted_class}</span>
                     </td>
                     <td className="py-2.5 px-4">
-                      <StatusBadge label={a.threat_severity} tone={severityTone(a.threat_severity)} />
+                      <StatusBadge label={a.threat_severity} variant={severityVariant(a.threat_severity)} />
                     </td>
-                    <td className="py-2.5 px-4 text-[#64748B]">{a.dataset_source}</td>
-                    <td className="py-2.5 px-4 text-[#64748B] tabular-nums">
+                    <td className="py-2.5 px-4 text-slate-400">{a.dataset_source}</td>
+                    <td className="py-2.5 px-4 font-mono text-slate-400 tabular-nums">
                       {new Date(a.timestamp).toLocaleTimeString()}
                     </td>
                   </tr>
