@@ -32,15 +32,14 @@ warnings.filterwarnings("ignore")
 
 
 class MLRegistry:
-    _MAX_CACHED_DATASETS = 2
-
     def __init__(self) -> None:
         self._cache: Dict[str, Any] = {}
         self._data_order: list[str] = []
 
     def _get_or_load_data(self, key: str, loader_fn: Any) -> Any:
+        max_datasets = 1 if settings.APP_ENV == "production" else 2
         if key not in self._cache:
-            while len(self._data_order) >= self._MAX_CACHED_DATASETS:
+            while len(self._data_order) >= max_datasets:
                 oldest = self._data_order.pop(0)
                 self._cache.pop(oldest, None)
             self._cache[key] = loader_fn()
