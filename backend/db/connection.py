@@ -20,18 +20,24 @@ class MySQLDatabase:
 
     def _init_pool(self) -> pooling.MySQLConnectionPool:
         if self._pool is None:
-            self._pool = pooling.MySQLConnectionPool(
-                pool_name="resinet_pool",
-                pool_size=10,
-                pool_reset_session=True,
-                host=settings.MYSQL_HOST,
-                port=settings.MYSQL_PORT,
-                user=settings.MYSQL_USER,
-                password=settings.MYSQL_PASSWORD,
-                database=settings.MYSQL_DATABASE,
-                connect_timeout=5,
-                autocommit=False,
-            )
+            pool_kwargs: Dict[str, Any] = {
+                "pool_name": "resinet_pool",
+                "pool_size": 10,
+                "pool_reset_session": True,
+                "host": settings.MYSQL_HOST,
+                "port": settings.MYSQL_PORT,
+                "user": settings.MYSQL_USER,
+                "password": settings.MYSQL_PASSWORD,
+                "database": settings.MYSQL_DATABASE,
+                "connect_timeout": 15,
+                "autocommit": False,
+            }
+            if settings.MYSQL_SSL_CA.strip():
+                pool_kwargs["ssl_ca"] = settings.MYSQL_SSL_CA.strip()
+                pool_kwargs["ssl_verify_cert"] = True
+            elif settings.MYSQL_SSL_REQUIRED:
+                pool_kwargs["ssl_disabled"] = False
+            self._pool = pooling.MySQLConnectionPool(**pool_kwargs)
         return self._pool
 
     @contextmanager

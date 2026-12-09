@@ -1,0 +1,43 @@
+services:
+  - type: web
+    name: resinet-idam-backend
+    runtime: docker
+    dockerfilePath: ./Dockerfile.backend
+    plan: free
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: APP_NAME
+        value: RESINET-IDAM
+      - key: APP_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: INFO
+      - key: CORS_ORIGINS
+        value: https://resinet-idam.vercel.app
+      - key: RUNTIME_CACHE_DIR
+        value: /app/artifacts/runtime_cache
+      - key: JWT_ALGORITHM
+        value: HS256
+      - key: ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "60"
+      - key: MYSQL_HOST
+        sync: false
+      - key: MYSQL_PORT
+        sync: false
+      - key: MYSQL_DATABASE
+        value: resinet_db
+      - key: MYSQL_USER
+        value: resinet_app
+      - key: MYSQL_PASSWORD
+        sync: false
+      - key: MYSQL_SSL_REQUIRED
+        value: "true"
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: BOOTSTRAP_ADMIN_USERNAME
+        value: admin
+      - key: BOOTSTRAP_ADMIN_EMAIL
+        sync: false
+      - key: BOOTSTRAP_ADMIN_PASSWORD
+        sync: false

@@ -1,4 +1,4 @@
-# RESINET-IDAM Backend Container (FastAPI + PyTorch CPU + Scikit-learn + MySQL)
+# RESINET-IDAM Backend Container (Render / Docker: FastAPI + CPU PyTorch + Scikit-learn + MySQL)
 FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -6,6 +6,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1
 
 WORKDIR /app
+
+# Ensure system CA certificates are available for TLS MySQL connections (e.g. Aiven / TiDB)
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
 
 # Install CPU-only PyTorch wheels first to avoid downloading multi-GB CUDA toolkits
 COPY backend/requirements.txt ./backend/requirements.txt
@@ -22,7 +27,7 @@ COPY processed ./processed
 COPY dictionaries ./dictionaries
 COPY reports ./reports
 
-# Persistent runtime cache mount point (mount Railway Volume here: /app/artifacts/runtime_cache)
+# Runtime cache directory for detection state snapshots and report JSONs
 RUN mkdir -p /app/artifacts/runtime_cache/reports
 
 EXPOSE 8000

@@ -32,8 +32,20 @@ warnings.filterwarnings("ignore")
 
 
 class MLRegistry:
+    _MAX_CACHED_DATASETS = 2
+
     def __init__(self) -> None:
         self._cache: Dict[str, Any] = {}
+        self._data_order: list[str] = []
+
+    def _get_or_load_data(self, key: str, loader_fn: Any) -> Any:
+        if key not in self._cache:
+            while len(self._data_order) >= self._MAX_CACHED_DATASETS:
+                oldest = self._data_order.pop(0)
+                self._cache.pop(oldest, None)
+            self._cache[key] = loader_fn()
+            self._data_order.append(key)
+        return self._cache[key]
 
     def _load_joblib(self, filename: str) -> Any:
         key = f"joblib:{filename}"
@@ -123,29 +135,24 @@ class MLRegistry:
         }
 
     def get_unsw_data(self) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-        key = "data:unsw"
-        if key not in self._cache:
-            self._cache[key] = UNSWLoader.load()
-        return self._cache[key]
+        return self._get_or_load_data("data:unsw", UNSWLoader.load)
 
     def get_ot_ics_data(self) -> pd.DataFrame:
-        key = "data:ot_ics"
-        if key not in self._cache:
-            self._cache[key] = OTICSLoader.load()
-        return self._cache[key]
+        return self._get_or_load_data("data:ot_ics", OTICSLoader.load)
 
     def get_ton_iot_data(self, device: str) -> pd.DataFrame:
-        key = f"data:ton_iot:{device}"
-        if key not in self._cache:
-            self._cache[key] = ToNIoTLoader.load_device(device, prune_empty=True)
-        return self._cache[key]
+        return self._get_or_load_data(
+            f"data:ton_iot:{device}",
+            lambda: ToNIoTLoader.load_device(device, prune_empty=True),
+        )
 
     def get_cicids_sample_df(self) -> pd.DataFrame:
-        key = "data:cicids_sample"
-        if key not in self._cache:
-            path = settings.ARTIFACTS_DIR / "sample_traffic_cicids2017.csv"
-            self._cache[key] = pd.read_csv(path) if path.exists() else pd.DataFrame()
-        return self._cache[key]
+        return self._get_or_load_data(
+            "data:cicids_sample",
+            lambda: pd.read_csv(settings.ARTIFACTS_DIR / "sample_traffic_cicids2017.csv")
+            if (settings.ARTIFACTS_DIR / "sample_traffic_cicids2017.csv").exists()
+            else pd.DataFrame(),
+        )
 
     def get_all_benchmarks(self) -> Dict[str, Any]:
         files = {

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from typing import List
 import secrets
+from urllib.parse import unquote, urlparse
 import warnings
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -33,6 +34,9 @@ class Settings(BaseSettings):
     MYSQL_DATABASE: str = "resinet_db"
     MYSQL_USER: str = "resinet_app"
     MYSQL_PASSWORD: str = ""
+    MYSQL_URL: str = ""
+    MYSQL_SSL_REQUIRED: bool = False
+    MYSQL_SSL_CA: str = ""
 
     # JWT Authentication
     JWT_SECRET_KEY: str = Field(default="")
@@ -54,22 +58,24 @@ class Settings(BaseSettings):
     DICTIONARIES_DIR: Path = PROJECT_ROOT / "dictionaries"
 
     @model_validator(mode="after")
-    def _apply_railway_mysql_fallbacks(self) -> "Settings":
-        # Allow Railway native MYSQLHOST/MYSQLPORT/MYSQLDATABASE/MYSQLUSER/MYSQLPASSWORD
-        # when explicit MYSQL_* variables are left at local defaults.
-        if not self.MYSQL_PASSWORD and os.getenv("MYSQLPASSWORD"):
-            self.MYSQL_PASSWORD = os.getenv("MYSQLPASSWORD", "")
-        if self.MYSQL_HOST == "127.0.0.1" and os.getenv("MYSQLHOST"):
-            self.MYSQL_HOST = os.getenv("MYSQLHOST", "127.0.0.1")
-        if self.MYSQL_PORT == 3306 and os.getenv("MYSQLPORT"):
-            try:
-                self.MYSQL_PORT = int(os.getenv("MYSQLPORT", "3306"))
-            except ValueError:
-                pass
-        if self.MYSQL_DATABASE == "resinet_db" and os.getenv("MYSQLDATABASE"):
-            self.MYSQL_DATABASE = os.getenv("MYSQLDATABASE", "resinet_db")
-        if self.MYSQL_USER == "resinet_app" and os.getenv("MYSQLUSER"):
-            self.MYSQL_USER = os.getenv("MYSQLUSER", "resinet_app")
+    def _apply_cloud_mysql_fallbacks(self) -> "Settings":
+        # Parse MYSQL_URL (e.g. mysql://user:pass@host:port/dbname?ssl-mode=REQUIRED) if individual vars are unset
+        raw_url = self.MYSQL_URL.strip() or os.getenv("DATABASE_URL", "").strip()
+        if raw_url.startswith("mysql://") and not self.MYSQL_PASSWORD:
+            parsed = urlparse(raw_url)
+            if parsed.hostname:
+                self.MYSQL_HOST = parsed.hostname
+            if parsed.port:
+                self.MYSQL_PORT = parsed.port
+            if parsed.username:
+                self.MYSQL_USER = unquote(parsed.username)
+            if parsed.password:
+                self.MYSQL_PASSWORD = unquote(parsed.password)
+            db_name = (parsed.path or "").lstrip("/")
+            if db_name:
+                self.MYSQL_DATABASE = db_name
+            if "ssl-mode=REQUIRED" in raw_url or "ssl=true" in raw_url.lower():
+                self.MYSQL_SSL_REQUIRED = True
         return self
 
     @property
