@@ -218,15 +218,30 @@ export interface ZeroTrustPolicy {
   created_at: string;
 }
 
+export interface RiskFactorBreakdown {
+  factor: string;
+  status: string;
+  impact: string;
+  detail: string;
+}
+
 export interface AccessEvaluationResponse {
   decision_id: number;
   decision: "ALLOW" | "STEP_UP_REQUIRED" | "DENY";
+  display_decision: string;
   computed_trust_score: number;
   required_trust_score: number;
+  risk_score: number;
+  risk_level: string;
   behavior_risk_penalty: number;
   policy_name: string;
+  user_domain: string;
+  resource_domain: string;
+  resource_sensitivity: string;
+  access_purpose?: string | null;
   reason: string;
   checks: { check: string; passed: boolean; detail: string }[];
+  risk_factors: RiskFactorBreakdown[];
   evaluated_at: string;
 }
 
@@ -234,16 +249,44 @@ export interface AccessDecisionRecord {
   decision_id: number;
   user_id: number | null;
   username: string | null;
+  user_role?: string | null;
+  user_department?: string | null;
   resource_name: string;
   action_name: string;
   network_zone: string;
   device_posture_score: number;
   behavior_risk_penalty: number;
   computed_trust_score: number;
+  risk_score: number;
+  risk_level: string;
   decision: string;
   reason: string;
   ip_source: string;
   evaluated_at: string;
+}
+
+export interface ZeroTrustStats {
+  total_requests: number;
+  access_granted: number;
+  access_denied: number;
+  additional_verification_required: number;
+  high_risk_requests: number;
+  total_policies: number;
+  active_policies: number;
+  high_risk_trust_cutoff: number;
+}
+
+export interface ZeroTrustResourceOption {
+  resource_name: string;
+  action_name: string;
+  label: string;
+  domain: string;
+  sensitivity: string;
+  description: string;
+  policy_configured: boolean;
+  policy_enabled: boolean;
+  required_permission?: string | null;
+  min_trust_score?: number | null;
 }
 
 export interface UserSummary {

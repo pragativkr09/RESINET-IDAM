@@ -1,5 +1,5 @@
 from typing import Any, Dict, List
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from backend.db.connection import db
 from backend.schemas.zero_trust import (
@@ -9,11 +9,46 @@ from backend.schemas.zero_trust import (
     ZeroTrustPolicyCreate,
     ZeroTrustPolicyOut,
     ZeroTrustPolicyUpdate,
+    ZeroTrustResourceOption,
+    ZeroTrustStatsResponse,
 )
 from backend.services.iam_service import log_audit_event, require_permission
-from backend.services.zero_trust_service import evaluate_access_request, list_decisions, list_policies
+from backend.services.zero_trust_service import (
+    evaluate_access_request,
+    get_zero_trust_stats,
+    list_decisions,
+    list_policies,
+    list_resource_options,
+)
 
 router = APIRouter(prefix="/api/zero-trust", tags=["Zero-Trust Security"])
+
+
+def _require_admin_policy_actor(auth_ctx: Dict[str, Any]) -> None:
+    if str(auth_ctx["user"].get("role_name", "")).lower() != "admin":
+        log_audit_event(
+            "ZERO_TRUST_POLICY",
+            f"Blocked non-admin policy modification by '{auth_ctx['user']['username']}'",
+            f"role={auth_ctx['user']['role_name']}",
+            "DENIED",
+            auth_ctx["user"]["user_id"],
+            auth_ctx["user"]["username"],
+            auth_ctx["ip_address"],
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only authorized administrators may modify Zero-Trust policies.",
+        )
+
+
+@router.get("/stats", response_model=ZeroTrustStatsResponse)
+def get_stats(auth_ctx: Dict[str, Any] = Depends(require_permission("zero_trust:view"))):
+    return get_zero_trust_stats()
+
+
+@router.get("/resources", response_model=List[ZeroTrustResourceOption])
+def get_resources(auth_ctx: Dict[str, Any] = Depends(require_permission("zero_trust:view"))):
+    return list_resource_options()
 
 
 @router.get("/policies", response_model=List[ZeroTrustPolicyOut])
@@ -26,6 +61,7 @@ def create_policy(
     payload: ZeroTrustPolicyCreate,
     auth_ctx: Dict[str, Any] = Depends(require_permission("zero_trust:manage_policy")),
 ):
+    _require_admin_policy_actor(auth_ctx)
     existing = db.fetch_one("SELECT policy_id FROM zero_trust_policies WHERE policy_name = %s", (payload.policy_name,))
     if existing:
         raise HTTPException(status_code=409, detail="Policy name already exists.")
@@ -65,6 +101,7 @@ def update_policy(
     payload: ZeroTrustPolicyUpdate,
     auth_ctx: Dict[str, Any] = Depends(require_permission("zero_trust:manage_policy")),
 ):
+    _require_admin_policy_actor(auth_ctx)
     pol = db.fetch_one("SELECT * FROM zero_trust_policies WHERE policy_id = %s", (policy_id,))
     if not pol:
         raise HTTPException(status_code=404, detail="Policy not found.")
@@ -86,7 +123,7 @@ def update_policy(
     log_audit_event(
         "ZERO_TRUST_POLICY",
         f"Updated policy '{pol['policy_name']}'",
-        f"enabled={is_enabled}, min_trust={min_trust}",
+        f"enabled={bool(is_enabled)}, min_trust={min_trust}, mfa={bool(require_mfa)}, zones={zones}",
         "SUCCESS",
         auth_ctx["user"]["user_id"],
         auth_ctx["user"]["username"],
@@ -108,9 +145,23 @@ def evaluate_request(
         device_posture_score=payload.device_posture_score,
         mfa_verified=payload.mfa_verified,
         recent_anomalies_count=payload.recent_anomalies_count,
+        device_trust_status=payload.device_trust_status,
+        access_purpose=payload.access_purpose,
+        claimed_username=payload.claimed_username,
     )
 
 
 @router.get("/decisions", response_model=List[AccessDecisionRecord])
-def get_decisions(limit: int = 50, auth_ctx: Dict[str, Any] = Depends(require_permission("zero_trust:view"))):
-    return list_decisions(max(1, min(200, limit)))
+def get_decisions(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    decision_filter: str = Query(default="ALL"),
+    high_risk_only: bool = Query(default=False),
+    auth_ctx: Dict[str, Any] = Depends(require_permission("zero_trust:view")),
+):
+    return list_decisions(
+        limit=limit,
+        offset=offset,
+        decision_filter=decision_filter,
+        high_risk_only=high_risk_only,
+    )
