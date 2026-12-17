@@ -172,8 +172,30 @@ def _risk_level_from_score(risk_score: float) -> str:
 
 def _display_decision(decision: str) -> str:
     if decision == "STEP_UP_REQUIRED":
-        return "ADDITIONAL VERIFICATION REQUIRED"
+        return "STEP-UP REQUIRED"
     return decision
+
+
+def get_zero_trust_session_context(auth_ctx: Dict[str, Any]) -> Dict[str, Any]:
+    user = auth_ctx["user"]
+    session = auth_ctx["session"]
+    return {
+        "user_id": int(user["user_id"]),
+        "username": str(user["username"]),
+        "full_name": str(user["full_name"]),
+        "role_name": str(user["role_name"]),
+        "department": str(user["department"]),
+        "user_domain": _resolve_user_domain(user),
+        "clearance_level": str(user["clearance_level"]),
+        "trust_baseline": float(user["trust_baseline"]),
+        "failed_login_attempts": int(user["failed_login_attempts"]),
+        "session_id": str(session["session_id"]),
+        "session_zone": str(session.get("network_zone") or "CORPORATE_IT"),
+        "device_posture_score": round(float(session.get("device_posture_score") or 0.0), 2),
+        "mfa_verified": bool(session.get("mfa_verified")),
+        "device_verification_source": "Backend session posture (no live MDM/EDR agent integrated)",
+        "mfa_verification_source": "Backend session flag (no external TOTP/WebAuthn provider integrated)",
+    }
 
 
 def evaluate_access_request(
@@ -181,9 +203,9 @@ def evaluate_access_request(
     resource_name: str,
     action_name: str,
     network_zone: str,
-    device_posture_score: float,
-    mfa_verified: bool,
-    recent_anomalies_count: int,
+    device_posture_score: Optional[float] = None,
+    mfa_verified: Optional[bool] = None,
+    recent_anomalies_count: int = 0,
     device_trust_status: Optional[str] = None,
     access_purpose: Optional[str] = None,
     claimed_username: Optional[str] = None,
@@ -222,15 +244,19 @@ def evaluate_access_request(
         session_zone = str(session.get("network_zone") or "CORPORATE_IT")
         effective_zone = _derive_effective_zone(session_zone, network_zone)
 
-        requested_posture = (
-            DEVICE_TRUST_MAP[device_trust_status]
-            if device_trust_status and device_trust_status in DEVICE_TRUST_MAP
-            else float(device_posture_score)
-        )
         session_posture = float(session.get("device_posture_score") or 0.0)
-        effective_posture = round(min(session_posture, requested_posture), 2)
+        if device_trust_status and device_trust_status in DEVICE_TRUST_MAP:
+            requested_posture = DEVICE_TRUST_MAP[device_trust_status]
+            effective_posture = round(min(session_posture, requested_posture), 2)
+        elif device_posture_score is not None:
+            requested_posture = float(device_posture_score)
+            effective_posture = round(min(session_posture, requested_posture), 2)
+        else:
+            requested_posture = session_posture
+            effective_posture = round(session_posture, 2)
 
-        effective_mfa = bool(session.get("mfa_verified")) and bool(mfa_verified)
+        session_mfa = bool(session.get("mfa_verified"))
+        effective_mfa = session_mfa if mfa_verified is None else (session_mfa and bool(mfa_verified))
         clean_purpose = access_purpose.strip() if access_purpose and access_purpose.strip() else None
 
         policy = db.fetch_one(
@@ -325,6 +351,9 @@ def evaluate_access_request(
                 "user_domain": user_domain,
                 "resource_domain": resource_domain,
                 "resource_sensitivity": resource_sensitivity,
+                "effective_zone": effective_zone,
+                "effective_posture": effective_posture,
+                "effective_mfa": effective_mfa,
                 "access_purpose": clean_purpose,
                 "reason": reason,
                 "checks": [
@@ -538,6 +567,9 @@ def evaluate_access_request(
             "user_domain": user_domain,
             "resource_domain": resource_domain,
             "resource_sensitivity": resource_sensitivity,
+            "effective_zone": effective_zone,
+            "effective_posture": effective_posture,
+            "effective_mfa": effective_mfa,
             "access_purpose": clean_purpose,
             "reason": stored_reason,
             "checks": checks,
@@ -641,6 +673,7 @@ def list_decisions(
     offset: int = 0,
     decision_filter: str = "ALL",
     high_risk_only: bool = False,
+    search: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     clauses: List[str] = []
     params: List[Any] = []
@@ -653,15 +686,44 @@ def list_decisions(
     if high_risk_only:
         clauses.append("(ad.computed_trust_score <= 50.0 OR ad.decision = 'DENY')")
 
+    clean_search = (search or "").strip().lower()
+    if clean_search:
+        like_term = f"%{clean_search}%"
+        clauses.append(
+            "("
+            "CAST(ad.decision_id AS CHAR) LIKE %s "
+            "OR LOWER(COALESCE(u.username, '')) LIKE %s "
+            "OR LOWER(COALESCE(u.full_name, '')) LIKE %s "
+            "OR LOWER(ad.resource_name) LIKE %s "
+            "OR LOWER(ad.action_name) LIKE %s "
+            "OR LOWER(ad.network_zone) LIKE %s "
+            "OR LOWER(ad.reason) LIKE %s "
+            "OR LOWER(COALESCE(p.policy_name, '')) LIKE %s"
+            ")"
+        )
+        params.extend([like_term] * 8)
+
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     params.extend([limit, offset])
 
     rows = db.fetch_all(
         f"""
-        SELECT ad.*, u.username, r.role_name AS user_role, u.department AS user_department
+        SELECT ad.*,
+               u.username,
+               u.full_name AS user_full_name,
+               r.role_name AS user_role,
+               u.department AS user_department,
+               p.policy_name,
+               p.required_permission,
+               p.min_trust_score AS required_trust_score,
+               p.allowed_zones,
+               p.require_mfa,
+               s.mfa_verified AS session_mfa_verified
         FROM access_decisions ad
         LEFT JOIN users u ON ad.user_id = u.user_id
         LEFT JOIN roles r ON u.role_id = r.role_id
+        LEFT JOIN zero_trust_policies p ON ad.policy_id = p.policy_id
+        LEFT JOIN user_sessions s ON ad.session_id = s.session_id
         {where_sql}
         ORDER BY ad.decision_id DESC
         LIMIT %s OFFSET %s
@@ -671,8 +733,10 @@ def list_decisions(
     for row in rows:
         trust = float(row.get("computed_trust_score") or 0.0)
         risk = round(max(0.0, min(100.0, 100.0 - trust)), 2)
-        if row.get("decision") == "DENY" and risk < 65.0:
-            risk = 65.0
         row["risk_score"] = risk
         row["risk_level"] = _risk_level_from_score(risk)
+        if row.get("require_mfa") is not None:
+            row["require_mfa"] = bool(row["require_mfa"])
+        if row.get("session_mfa_verified") is not None:
+            row["session_mfa_verified"] = bool(row["session_mfa_verified"])
     return rows

@@ -74,15 +74,33 @@ class AccessEvaluationRequest(BaseModel):
         default="CORPORATE_IT",
         pattern="^(CORPORATE_IT|OT_CONTROL_NET|VPN_REMOTE|UNTRUSTED_EXTERNAL)$",
     )
-    device_posture_score: float = Field(default=85.0, ge=0.0, le=100.0)
+    device_posture_score: Optional[float] = Field(default=None, ge=0.0, le=100.0)
     device_trust_status: Optional[str] = Field(
         default=None,
         pattern="^(TRUSTED|DEGRADED|UNTRUSTED)$",
     )
-    mfa_verified: bool = True
+    mfa_verified: Optional[bool] = Field(default=None)
     recent_anomalies_count: int = Field(default=0, ge=0, le=500)
     access_purpose: Optional[str] = Field(default=None, max_length=140)
     claimed_username: Optional[str] = Field(default=None, max_length=64)
+
+
+class ZeroTrustSessionContextResponse(BaseModel):
+    user_id: int
+    username: str
+    full_name: str
+    role_name: str
+    department: str
+    user_domain: str
+    clearance_level: str
+    trust_baseline: float
+    failed_login_attempts: int
+    session_id: str
+    session_zone: str
+    device_posture_score: float
+    mfa_verified: bool
+    device_verification_source: str
+    mfa_verification_source: str
 
 
 class RiskFactorBreakdown(BaseModel):
@@ -105,6 +123,9 @@ class AccessEvaluationResponse(BaseModel):
     user_domain: str = "IT"
     resource_domain: str = "IT_OT"
     resource_sensitivity: str = "HIGH"
+    effective_zone: str = "CORPORATE_IT"
+    effective_posture: float = 0.0
+    effective_mfa: bool = False
     access_purpose: Optional[str] = None
     reason: str
     checks: List[Dict[str, Any]]
@@ -116,8 +137,16 @@ class AccessDecisionRecord(BaseModel):
     decision_id: int
     user_id: Optional[int] = None
     username: Optional[str] = None
+    user_full_name: Optional[str] = None
     user_role: Optional[str] = None
     user_department: Optional[str] = None
+    policy_id: Optional[int] = None
+    policy_name: Optional[str] = None
+    required_permission: Optional[str] = None
+    required_trust_score: Optional[float] = None
+    allowed_zones: Optional[str] = None
+    require_mfa: Optional[bool] = None
+    session_mfa_verified: Optional[bool] = None
     resource_name: str
     action_name: str
     network_zone: str

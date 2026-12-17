@@ -226,13 +226,107 @@ def test_zero_trust_security_and_functional_flows():
             )
             assert restore_patch.status_code == 200
 
-            # 8. Dashboard stats match actual database counts & history filters work
+            # 8. Unverified MFA session triggers STEP_UP_REQUIRED when policy requires MFA
+            it_nomfa_login = client.post(
+                "/api/auth/login",
+                json={
+                    "username": it_user,
+                    "password": pwd,
+                    "network_zone": "CORPORATE_IT",
+                    "device_posture_score": 90.0,
+                    "mfa_verified": False,
+                },
+            )
+            assert it_nomfa_login.status_code == 200
+            it_nomfa_headers = {"Authorization": f"Bearer {it_nomfa_login.json()['access_token']}"}
+
+            ctx_res = client.get("/api/zero-trust/context", headers=it_nomfa_headers)
+            assert ctx_res.status_code == 200
+            assert ctx_res.json()["username"] == it_user
+            assert ctx_res.json()["mfa_verified"] is False
+            assert ctx_res.json()["device_posture_score"] == 90.0
+
+            stepup_res = client.post(
+                "/api/zero-trust/evaluate",
+                headers=it_nomfa_headers,
+                json={
+                    "resource_name": "it_ot_ids_engine",
+                    "action_name": "analyze_traffic",
+                    "network_zone": "CORPORATE_IT",
+                    "access_purpose": "Scenario C MFA check",
+                },
+            )
+            assert stepup_res.status_code == 200
+            assert stepup_res.json()["decision"] == "STEP_UP_REQUIRED"
+            assert stepup_res.json()["effective_mfa"] is False
+
+            # 9. Policy update genuinely affects subsequent access decisions
+            # Remove VPN_REMOTE from IT_OT_TRAFFIC_INSPECTION -> VPN_REMOTE request becomes DENY -> restore -> ALLOW
+            it_vpn_login = client.post(
+                "/api/auth/login",
+                json={
+                    "username": it_user,
+                    "password": pwd,
+                    "network_zone": "VPN_REMOTE",
+                    "device_posture_score": 90.0,
+                    "mfa_verified": True,
+                },
+            )
+            assert it_vpn_login.status_code == 200
+            it_vpn_headers = {"Authorization": f"Bearer {it_vpn_login.json()['access_token']}"}
+
+            pols = client.get("/api/zero-trust/policies", headers=adm_headers).json()
+            ids_pol = next(p for p in pols if p["policy_name"] == "IT_OT_TRAFFIC_INSPECTION")
+            orig_zones = ids_pol["allowed_zones"]
+            try:
+                patch_restrict = client.patch(
+                    f"/api/zero-trust/policies/{ids_pol['policy_id']}",
+                    headers=adm_headers,
+                    json={"allowed_zones": "CORPORATE_IT,OT_CONTROL_NET"},
+                )
+                assert patch_restrict.status_code == 200
+                denied_vpn = client.post(
+                    "/api/zero-trust/evaluate",
+                    headers=it_vpn_headers,
+                    json={
+                        "resource_name": "it_ot_ids_engine",
+                        "action_name": "analyze_traffic",
+                        "network_zone": "VPN_REMOTE",
+                        "access_purpose": "Scenario E restricted policy test",
+                    },
+                )
+                assert denied_vpn.status_code == 200
+                assert denied_vpn.json()["decision"] == "DENY"
+                assert denied_vpn.json()["risk_score"] >= 65.0
+            finally:
+                restore_zones = client.patch(
+                    f"/api/zero-trust/policies/{ids_pol['policy_id']}",
+                    headers=adm_headers,
+                    json={"allowed_zones": orig_zones},
+                )
+                assert restore_zones.status_code == 200
+
+            allowed_vpn = client.post(
+                "/api/zero-trust/evaluate",
+                headers=it_vpn_headers,
+                json={
+                    "resource_name": "it_ot_ids_engine",
+                    "action_name": "analyze_traffic",
+                    "network_zone": "VPN_REMOTE",
+                    "access_purpose": "Scenario E restored policy test",
+                },
+            )
+            assert allowed_vpn.status_code == 200
+            assert allowed_vpn.json()["decision"] == "ALLOW"
+
+            # 10. Dashboard stats match actual database counts & mutually exclusive decision total
             stats = client.get("/api/zero-trust/stats", headers=adm_headers).json()
             sql_row = db.fetch_one(
                 """
                 SELECT COUNT(*) AS total_requests,
                        COALESCE(SUM(CASE WHEN decision = 'ALLOW' THEN 1 ELSE 0 END), 0) AS access_granted,
                        COALESCE(SUM(CASE WHEN decision = 'DENY' THEN 1 ELSE 0 END), 0) AS access_denied,
+                       COALESCE(SUM(CASE WHEN decision = 'STEP_UP_REQUIRED' THEN 1 ELSE 0 END), 0) AS additional_verification_required,
                        COALESCE(SUM(CASE WHEN computed_trust_score <= 50.0 OR decision = 'DENY' THEN 1 ELSE 0 END), 0) AS high_risk_requests
                 FROM access_decisions
                 """
@@ -240,14 +334,28 @@ def test_zero_trust_security_and_functional_flows():
             assert stats["total_requests"] == int(sql_row["total_requests"])
             assert stats["access_granted"] == int(sql_row["access_granted"])
             assert stats["access_denied"] == int(sql_row["access_denied"])
+            assert stats["additional_verification_required"] == int(sql_row["additional_verification_required"])
             assert stats["high_risk_requests"] == int(sql_row["high_risk_requests"])
+            assert (
+                stats["total_requests"]
+                == stats["access_granted"] + stats["access_denied"] + stats["additional_verification_required"]
+            )
 
+            # 11. History filters, search, pagination, and exact risk score match
             allow_hist = client.get("/api/zero-trust/decisions?decision_filter=ALLOW&limit=20", headers=adm_headers).json()
             deny_hist = client.get("/api/zero-trust/decisions?decision_filter=DENY&limit=20", headers=adm_headers).json()
             hr_hist = client.get("/api/zero-trust/decisions?high_risk_only=true&limit=20", headers=adm_headers).json()
+            search_hist = client.get(
+                f"/api/zero-trust/decisions?search={allowed_vpn.json()['decision_id']}&limit=10",
+                headers=adm_headers,
+            ).json()
             assert all(r["decision"] == "ALLOW" for r in allow_hist)
             assert all(r["decision"] == "DENY" for r in deny_hist)
             assert all(r["risk_score"] >= 50.0 or r["decision"] == "DENY" for r in hr_hist)
+            assert len(search_hist) >= 1
+            matched = next(r for r in search_hist if r["decision_id"] == allowed_vpn.json()["decision_id"])
+            assert matched["risk_score"] == allowed_vpn.json()["risk_score"]
+            assert matched["policy_name"] == "IT_OT_TRAFFIC_INSPECTION"
         finally:
             for uid in created_uids:
                 client.patch(f"/api/iam/users/{uid}", headers=adm_headers, json={"is_active": False})

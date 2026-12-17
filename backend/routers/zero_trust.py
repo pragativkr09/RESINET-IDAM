@@ -1,4 +1,4 @@
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from backend.db.connection import db
@@ -10,11 +10,13 @@ from backend.schemas.zero_trust import (
     ZeroTrustPolicyOut,
     ZeroTrustPolicyUpdate,
     ZeroTrustResourceOption,
+    ZeroTrustSessionContextResponse,
     ZeroTrustStatsResponse,
 )
 from backend.services.iam_service import log_audit_event, require_permission
 from backend.services.zero_trust_service import (
     evaluate_access_request,
+    get_zero_trust_session_context,
     get_zero_trust_stats,
     list_decisions,
     list_policies,
@@ -44,6 +46,11 @@ def _require_admin_policy_actor(auth_ctx: Dict[str, Any]) -> None:
 @router.get("/stats", response_model=ZeroTrustStatsResponse)
 def get_stats(auth_ctx: Dict[str, Any] = Depends(require_permission("zero_trust:view"))):
     return get_zero_trust_stats()
+
+
+@router.get("/context", response_model=ZeroTrustSessionContextResponse)
+def get_context(auth_ctx: Dict[str, Any] = Depends(require_permission("zero_trust:view"))):
+    return get_zero_trust_session_context(auth_ctx)
 
 
 @router.get("/resources", response_model=List[ZeroTrustResourceOption])
@@ -157,6 +164,7 @@ def get_decisions(
     offset: int = Query(default=0, ge=0),
     decision_filter: str = Query(default="ALL"),
     high_risk_only: bool = Query(default=False),
+    search: Optional[str] = Query(default=None, max_length=100),
     auth_ctx: Dict[str, Any] = Depends(require_permission("zero_trust:view")),
 ):
     return list_decisions(
@@ -164,4 +172,5 @@ def get_decisions(
         offset=offset,
         decision_filter=decision_filter,
         high_risk_only=high_risk_only,
+        search=search,
     )

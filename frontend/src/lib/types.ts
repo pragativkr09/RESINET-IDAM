@@ -225,6 +225,24 @@ export interface RiskFactorBreakdown {
   detail: string;
 }
 
+export interface ZeroTrustSessionContext {
+  user_id: number;
+  username: string;
+  full_name: string;
+  role_name: string;
+  department: string;
+  user_domain: string;
+  clearance_level: string;
+  trust_baseline: number;
+  failed_login_attempts: number;
+  session_id: string;
+  session_zone: string;
+  device_posture_score: number;
+  mfa_verified: boolean;
+  device_verification_source: string;
+  mfa_verification_source: string;
+}
+
 export interface AccessEvaluationResponse {
   decision_id: number;
   decision: "ALLOW" | "STEP_UP_REQUIRED" | "DENY";
@@ -238,6 +256,9 @@ export interface AccessEvaluationResponse {
   user_domain: string;
   resource_domain: string;
   resource_sensitivity: string;
+  effective_zone: string;
+  effective_posture: number;
+  effective_mfa: boolean;
   access_purpose?: string | null;
   reason: string;
   checks: { check: string; passed: boolean; detail: string }[];
@@ -249,8 +270,16 @@ export interface AccessDecisionRecord {
   decision_id: number;
   user_id: number | null;
   username: string | null;
+  user_full_name?: string | null;
   user_role?: string | null;
   user_department?: string | null;
+  policy_id?: number | null;
+  policy_name?: string | null;
+  required_permission?: string | null;
+  required_trust_score?: number | null;
+  allowed_zones?: string | null;
+  require_mfa?: boolean | null;
+  session_mfa_verified?: boolean | null;
   resource_name: string;
   action_name: string;
   network_zone: string;
