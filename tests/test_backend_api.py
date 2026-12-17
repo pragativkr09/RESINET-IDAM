@@ -472,6 +472,33 @@ def test_it_ot_login_separation_and_admin_access_management():
         audits = client.get("/api/iam/audit-logs?limit=30", headers=admin_headers).json()
         assert any("OT Login" in (a.get("user_action") or "") or "IT Login" in (a.get("user_action") or "") for a in audits)
 
+        # Admin Login endpoint strictly permits admin role and rejects non-admin roles
+        admin_only_ok = client.post(
+            "/api/auth/admin-login",
+            json={"username": admin_user, "password": admin_pass},
+        )
+        assert admin_only_ok.status_code == 200, admin_only_ok.text
+        assert admin_only_ok.json()["user"]["role_name"] == "admin"
+        client.post(
+            "/api/auth/logout",
+            headers={"Authorization": f"Bearer {admin_only_ok.json()['access_token']}"},
+        )
+
+        for non_adm_name in (it_uname, ot_uname):
+            non_adm_res = client.post(
+                "/api/auth/admin-login",
+                json={"username": non_adm_name, "password": pwd},
+            )
+            assert non_adm_res.status_code == 403, non_adm_res.text
+
+        # IAM users endpoint returns UTC-aware last_login_at for logged-in accounts and None for never-logged-in
+        iam_users = client.get("/api/iam/users", headers=admin_headers).json()
+        it_row = next(u for u in iam_users if u["username"] == it_uname)
+        adm2_row = next(u for u in iam_users if u["username"] == adm2_uname)
+        assert it_row["last_login_at"] is not None
+        assert str(it_row["last_login_at"]).endswith(("Z", "+00:00"))
+        assert adm2_row["last_login_at"] is None
+
         # Clean up test accounts cleanly (deactivate rather than destructive delete)
         for uid in (it_uid, ot_uid, adm2_uid):
             assert client.patch(f"/api/iam/users/{uid}", headers=admin_headers, json={"is_active": False}).status_code == 200

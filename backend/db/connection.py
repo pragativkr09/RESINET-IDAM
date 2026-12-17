@@ -24,8 +24,8 @@ class MySQLDatabase:
         if self._pool is None:
             pool_kwargs: Dict[str, Any] = {
                 "pool_name": "resinet_pool",
-                "pool_size": 10,
-                "pool_reset_session": True,
+                "pool_size": 20,
+                "pool_reset_session": False,
                 "host": settings.MYSQL_HOST,
                 "port": settings.MYSQL_PORT,
                 "user": settings.MYSQL_USER,
@@ -62,10 +62,14 @@ class MySQLDatabase:
         pool = self._init_pool()
         conn = pool.get_connection()
         try:
+            conn.ping(reconnect=True, attempts=1, delay=0)
             yield conn
             conn.commit()
         except Exception:
-            conn.rollback()
+            try:
+                conn.rollback()
+            except Exception:
+                pass
             raise
         finally:
             conn.close()

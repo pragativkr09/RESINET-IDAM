@@ -181,7 +181,7 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
             latest_ot_benchmark: DetectionBatchResponse | null;
             active_key: string | null;
             upload_history: UploadHistoryItem[];
-          }>("/api/detection/latest", {}, token),
+          }>("/api/detection/latest?compact=true", {}, token),
         ]);
         if (!active) return;
         setAlerts(alertsRes);
@@ -361,14 +361,35 @@ export default function ProtectionSection({ token, user }: ProtectionSectionProp
     scrollToRef(investigationRef);
   };
 
-  const inspectBatchScan = (batch: DetectionBatchResponse | null, label: string) => {
+  const inspectBatchScan = async (batch: DetectionBatchResponse | null, label: string) => {
     setActionError(null);
-    if (!batch || !batch.results || batch.results.length === 0) {
+    if (!batch) {
       setActionError(`No individual records are available to inspect for ${label}.`);
       return;
     }
-    resetViewForNewBatch(batch);
-    const firstFlaggedIdx = batch.results.findIndex((r) => r.detection_category !== "BENIGN");
+    let targetBatch = batch;
+    if ((!targetBatch.results || targetBatch.results.length === 0) && targetBatch.report_id) {
+      try {
+        targetBatch = await apiRequest<DetectionBatchResponse>(
+          `/api/detection/reports/${encodeURIComponent(targetBatch.report_id)}`,
+          {},
+          token
+        );
+      } catch (err) {
+        setActionError(
+          err instanceof Error
+            ? err.message
+            : `No individual records are available to inspect for ${label}.`
+        );
+        return;
+      }
+    }
+    if (!targetBatch.results || targetBatch.results.length === 0) {
+      setActionError(`No individual records are available to inspect for ${label}.`);
+      return;
+    }
+    resetViewForNewBatch(targetBatch);
+    const firstFlaggedIdx = targetBatch.results.findIndex((r) => r.detection_category !== "BENIGN");
     const targetIdx = firstFlaggedIdx >= 0 ? firstFlaggedIdx : 0;
     setSelectedRecordIdx(targetIdx);
     scrollToRef(investigationRef);

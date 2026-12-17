@@ -15,6 +15,7 @@ from backend.schemas.iam import (
 )
 from backend.services.iam_service import (
     create_user_account,
+    ensure_utc_datetime,
     get_user_by_id,
     get_user_permissions,
     log_audit_event,
@@ -27,16 +28,24 @@ router = APIRouter(prefix="/api/iam", tags=["Identity & Access Management"])
 
 @router.get("/users", response_model=List[UserSummary])
 def list_users(auth_ctx: Dict[str, Any] = Depends(require_permission("iam:view"))):
-    return db.fetch_all(
+    rows = db.fetch_all(
         """
         SELECT u.user_id, u.username, u.email, u.full_name, u.role_id, r.role_name,
                u.department, u.clearance_level, u.trust_baseline, u.is_active,
-               u.failed_login_attempts, u.last_login_at, u.created_at
+               u.failed_login_attempts,
+               COALESCE(
+                   u.last_login_at,
+                   (SELECT MAX(s.issued_at) FROM user_sessions s WHERE s.user_id = u.user_id)
+               ) AS last_login_at,
+               u.created_at
         FROM users u
         INNER JOIN roles r ON u.role_id = r.role_id
         ORDER BY u.user_id ASC
         """
     )
+    for row in rows:
+        row["last_login_at"] = ensure_utc_datetime(row.get("last_login_at"))
+    return rows
 
 
 @router.post("/users", response_model=UserSummary)
@@ -138,7 +147,7 @@ def update_user(
         "trust_baseline": float(updated["trust_baseline"]),
         "is_active": bool(updated["is_active"]),
         "failed_login_attempts": int(updated["failed_login_attempts"]),
-        "last_login_at": updated["last_login_at"],
+        "last_login_at": ensure_utc_datetime(updated["last_login_at"]),
         "created_at": updated["created_at"],
     }
 
@@ -202,7 +211,7 @@ def update_role_permissions(
 
 @router.get("/sessions", response_model=List[SessionInfo])
 def list_sessions(auth_ctx: Dict[str, Any] = Depends(require_permission("iam:view"))):
-    return db.fetch_all(
+    rows = db.fetch_all(
         """
         SELECT s.session_id, s.user_id, u.username, r.role_name, s.ip_address,
                s.network_zone, s.device_posture_score, s.mfa_verified, s.is_active,
@@ -214,6 +223,10 @@ def list_sessions(auth_ctx: Dict[str, Any] = Depends(require_permission("iam:vie
         LIMIT 50
         """
     )
+    for row in rows:
+        for field in ("issued_at", "expires_at", "last_verified_at", "revoked_at"):
+            row[field] = ensure_utc_datetime(row.get(field))
+    return rows
 
 
 @router.post("/sessions/{session_id}/revoke")

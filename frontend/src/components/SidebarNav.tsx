@@ -15,7 +15,6 @@ interface SidebarNavProps {
   activeSection: SectionId;
   onSelectSection: (section: SectionId) => void;
   user: UserProfile;
-  loginMode: "IT" | "OT";
   onLogout: () => void;
 }
 
@@ -55,7 +54,6 @@ export default function SidebarNav({
   activeSection,
   onSelectSection,
   user,
-  loginMode,
   onLogout,
 }: SidebarNavProps) {
   return (
@@ -110,7 +108,7 @@ export default function SidebarNav({
               {user.full_name}
             </span>
             <span className="rounded px-1.5 py-0.5 font-mono text-[10px] font-medium bg-blue-500/15 text-blue-300 border border-blue-500/30">
-              {loginMode}
+              ADMIN
             </span>
           </div>
           <div className="mt-0.5 text-[11px] text-slate-400 truncate">

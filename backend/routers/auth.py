@@ -27,6 +27,22 @@ def login(payload: LoginRequest, request: Request):
     )
 
 
+@router.post("/admin-login", response_model=LoginResponse)
+def admin_login(payload: LoginRequest, request: Request):
+    ip = request.client.host if request.client else "127.0.0.1"
+    ua = request.headers.get("user-agent", "unknown")
+    return authenticate_user(
+        username=payload.username,
+        password=payload.password,
+        ip_address=ip,
+        user_agent=ua,
+        network_zone="CORPORATE_IT",
+        device_posture_score=payload.device_posture_score,
+        mfa_verified=payload.mfa_verified,
+        require_admin=True,
+    )
+
+
 @router.post("/logout")
 def logout(auth_ctx: Dict[str, Any] = Depends(get_current_auth_context)):
     revoke_session(auth_ctx["session"]["session_id"], auth_ctx["user"], auth_ctx["ip_address"])

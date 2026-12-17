@@ -2,6 +2,7 @@ import io
 from typing import Any, Dict, List
 import pandas as pd
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 
 from backend.db.connection import db
 from backend.schemas.detection import AlertRecord, DetectionBatchResponse, SampleAnalysisRequest
@@ -72,19 +73,20 @@ async def upload_and_analyze_csv(
         record_failed_upload_history(fname, "CSV exceeds 50 MB upload limit.")
         raise HTTPException(status_code=413, detail="CSV exceeds 50 MB upload limit.")
     try:
-        df = pd.read_csv(io.BytesIO(content))
+        df = await run_in_threadpool(pd.read_csv, io.BytesIO(content))
     except pd.errors.EmptyDataError:
-        record_failed_upload_history(fname, "The uploaded CSV file contains no readable rows or columns.")
+        await run_in_threadpool(record_failed_upload_history, fname, "The uploaded CSV file contains no readable rows or columns.")
         raise HTTPException(status_code=400, detail="The uploaded CSV file contains no readable rows or columns.")
     except (pd.errors.ParserError, UnicodeDecodeError) as exc:
-        record_failed_upload_history(fname, f"Invalid CSV file format: {exc}")
+        await run_in_threadpool(record_failed_upload_history, fname, f"Invalid CSV file format: {exc}")
         raise HTTPException(status_code=400, detail=f"Invalid CSV file format: {exc}")
     except Exception as exc:
-        record_failed_upload_history(fname, f"Unable to read CSV file: {exc}")
+        await run_in_threadpool(record_failed_upload_history, fname, f"Unable to read CSV file: {exc}")
         raise HTTPException(status_code=400, detail=f"Unable to read CSV file: {exc}")
 
     try:
-        res = analyze_uploaded_csv(
+        res = await run_in_threadpool(
+            analyze_uploaded_csv,
             df_upload=df,
             dataset_type=dataset_type,
             threshold_key=threshold_percentile,
@@ -95,9 +97,9 @@ async def upload_and_analyze_csv(
             file_size_bytes=len(content),
         )
     except HTTPException as exc:
-        record_failed_upload_history(fname, str(exc.detail))
+        await run_in_threadpool(record_failed_upload_history, fname, str(exc.detail))
         raise
-    save_latest_detection_state("upload", res)
+    await run_in_threadpool(save_latest_detection_state, "upload", res)
     return res
 
 
@@ -156,8 +158,11 @@ def get_detection_stats(auth_ctx: Dict[str, Any] = Depends(require_permission("i
 
 
 @router.get("/latest")
-def get_latest_results(auth_ctx: Dict[str, Any] = Depends(require_permission("ids:view"))):
-    return get_latest_detection_state()
+def get_latest_results(
+    compact: bool = False,
+    auth_ctx: Dict[str, Any] = Depends(require_permission("ids:view")),
+):
+    return get_latest_detection_state(compact=compact)
 
 
 @router.get("/reports/{report_id}", response_model=DetectionBatchResponse)

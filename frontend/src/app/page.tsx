@@ -14,50 +14,71 @@ import AboutSection from "@/components/sections/AboutSection";
 export default function HomePage() {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [loginMode, setLoginMode] = useState<"IT" | "OT">("IT");
+  const [checkingSession, setCheckingSession] = useState(true);
   const [activeSection, setActiveSection] = useState<SectionId>("protection");
+  const [visitedMonitoring, setVisitedMonitoring] = useState(false);
 
   useEffect(() => {
     const savedToken = window.sessionStorage.getItem("resinet_token");
-    const savedMode = window.sessionStorage.getItem("resinet_login_mode");
-    if (savedMode === "IT" || savedMode === "OT") {
-      setLoginMode(savedMode);
+    if (!savedToken) {
+      setCheckingSession(false);
+      return;
     }
-    if (savedToken) {
-      apiRequest<UserProfile>("/api/auth/me", {}, savedToken)
-        .then((u) => {
-          setToken(savedToken);
-          setUser(u);
-        })
-        .catch(() => {
+    apiRequest<UserProfile>("/api/auth/me", { timeoutMs: 12_000 }, savedToken)
+      .then((u) => {
+        if (u.role_name.toLowerCase() !== "admin") {
           window.sessionStorage.removeItem("resinet_token");
-          window.sessionStorage.removeItem("resinet_login_mode");
-        });
-    }
+          return;
+        }
+        setToken(savedToken);
+        setUser(u);
+      })
+      .catch(() => {
+        window.sessionStorage.removeItem("resinet_token");
+      })
+      .finally(() => {
+        setCheckingSession(false);
+      });
   }, []);
 
-  const handleLoginSuccess = (resp: LoginResponse, mode: "IT" | "OT") => {
+  const handleSelectSection = (section: SectionId) => {
+    if (section === "monitoring") {
+      setVisitedMonitoring(true);
+    }
+    setActiveSection(section);
+  };
+
+  const handleLoginSuccess = (resp: LoginResponse) => {
     window.sessionStorage.setItem("resinet_token", resp.access_token);
-    window.sessionStorage.setItem("resinet_login_mode", mode);
     setToken(resp.access_token);
     setUser(resp.user);
-    setLoginMode(mode);
+    setVisitedMonitoring(false);
     setActiveSection("protection");
   };
 
   const handleLogout = async () => {
     if (token) {
       try {
-        await apiRequest("/api/auth/logout", { method: "POST" }, token);
+        await apiRequest("/api/auth/logout", { method: "POST", timeoutMs: 8_000 }, token);
       } catch {
         // ignore if already expired
       }
     }
     window.sessionStorage.removeItem("resinet_token");
-    window.sessionStorage.removeItem("resinet_login_mode");
     setToken(null);
     setUser(null);
+    setVisitedMonitoring(false);
   };
+
+  if (checkingSession) {
+    return (
+      <div className="min-h-screen bg-[#090d16] flex items-center justify-center px-4">
+        <div className="text-xs font-medium text-slate-400">
+          Restoring RESINET-IDAM session...
+        </div>
+      </div>
+    );
+  }
 
   if (!token || !user) {
     return <AuthGate onLoginSuccess={handleLoginSuccess} />;
@@ -69,9 +90,8 @@ export default function HomePage() {
     <div key={user.user_id} className="min-h-screen flex flex-col lg:flex-row bg-[#090d16]">
       <SidebarNav
         activeSection={activeSection}
-        onSelectSection={setActiveSection}
+        onSelectSection={handleSelectSection}
         user={user}
-        loginMode={loginMode}
         onLogout={handleLogout}
       />
 
@@ -84,7 +104,7 @@ export default function HomePage() {
           </div>
           <div className="flex items-center gap-2 text-xs">
             <span className="rounded-md border border-blue-500/30 bg-blue-500/10 px-2.5 py-1 font-mono text-[11px] text-blue-300">
-              {loginMode === "OT" ? "OT Portal" : "IT Portal"}
+              Admin Portal
             </span>
             <span className="rounded-md border border-slate-800 bg-[#0f1624] px-2.5 py-1 text-[11px] font-medium text-slate-300">
               {user.role_name === "admin" ? "Administrator" : user.role_name}
@@ -93,13 +113,15 @@ export default function HomePage() {
         </header>
 
         <main className="flex-1 px-5 py-6 lg:px-8 lg:py-7 max-w-[1400px] w-full mx-auto">
-          {/* Keep Protection and Monitoring mounted across tab switches so state never resets */}
+          {/* Keep Protection and visited Monitoring mounted across tab switches so state never resets */}
           <div className={activeSection === "protection" ? "block" : "hidden"}>
             <ProtectionSection token={token} user={user} />
           </div>
-          <div className={activeSection === "monitoring" ? "block" : "hidden"}>
-            <MonitoringSection token={token} user={user} />
-          </div>
+          {visitedMonitoring && (
+            <div className={activeSection === "monitoring" ? "block" : "hidden"}>
+              <MonitoringSection token={token} user={user} />
+            </div>
+          )}
           {activeSection === "zero-trust" && <ZeroTrustSection token={token} />}
           {activeSection === "iam" && <IamSection token={token} currentUser={user} />}
           {activeSection === "about" && <AboutSection />}

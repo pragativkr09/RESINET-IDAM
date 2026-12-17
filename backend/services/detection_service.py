@@ -157,8 +157,29 @@ def record_failed_upload_history(filename: str, error_message: str) -> None:
     _write_latest_state_raw(state)
 
 
-def get_latest_detection_state() -> Dict[str, Any]:
-    return _read_latest_state_raw()
+def _compact_batch_slot(slot_data: Any) -> Any:
+    if not isinstance(slot_data, dict):
+        return slot_data
+    compact = dict(slot_data)
+    compact["results"] = []
+    return compact
+
+
+def get_latest_detection_state(compact: bool = False) -> Dict[str, Any]:
+    state = _read_latest_state_raw()
+    if not compact:
+        return state
+    active_key = state.get("active_key")
+    slot_map = {
+        "upload": "latest_upload",
+        "it_benchmark": "latest_it_benchmark",
+        "ot_benchmark": "latest_ot_benchmark",
+    }
+    active_field = slot_map.get(active_key or "")
+    for field in ("latest_upload", "latest_it_benchmark", "latest_ot_benchmark"):
+        if field != active_field and state.get(field) is not None:
+            state[field] = _compact_batch_slot(state[field])
+    return state
 
 
 # Runtime-mutable adaptive thresholds (can be updated/rolled back via Adaptive Monitoring)

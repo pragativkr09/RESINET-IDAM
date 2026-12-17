@@ -77,6 +77,14 @@ def get_user_by_id(user_id: int) -> Optional[Dict[str, Any]]:
     )
 
 
+def ensure_utc_datetime(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
 def sanitize_user_profile(user_row: Dict[str, Any]) -> Dict[str, Any]:
     """Never expose password_hash or internal lockout fields unless appropriate."""
     perms = get_user_permissions(user_row["role_id"])
@@ -91,7 +99,7 @@ def sanitize_user_profile(user_row: Dict[str, Any]) -> Dict[str, Any]:
         "trust_baseline": float(user_row["trust_baseline"]),
         "is_active": bool(user_row["is_active"]),
         "permissions": perms,
-        "last_login_at": user_row["last_login_at"],
+        "last_login_at": ensure_utc_datetime(user_row["last_login_at"]),
     }
 
 
@@ -124,6 +132,7 @@ def authenticate_user(
     network_zone: str,
     device_posture_score: float,
     mfa_verified: bool,
+    require_admin: bool = False,
 ) -> Dict[str, Any]:
     user = get_user_by_username(username)
     if not user:
@@ -179,6 +188,21 @@ def authenticate_user(
             ip_source=ip_address,
         )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password.")
+
+    if require_admin and str(user.get("role_name") or "").lower() != "admin":
+        log_audit_event(
+            "AUTH_LOGIN",
+            f"Blocked non-admin sign-in attempt via Admin Login for '{username}'",
+            f"role={user.get('role_name')}",
+            "DENIED",
+            user_id=user["user_id"],
+            username=username,
+            ip_source=ip_address,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator privileges required. Only authorized administrator accounts may sign in.",
+        )
 
     login_domain = _resolve_login_domain(network_zone)
     account_domain = _resolve_account_domain(user)
@@ -296,7 +320,9 @@ def get_current_auth_context(
     if not user or not user["is_active"]:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User account inactive.")
 
-    db.execute("UPDATE user_sessions SET last_verified_at = %s WHERE session_id = %s", (now_utc, session_id))
+    last_ver = session.get("last_verified_at")
+    if last_ver is None or (now_utc - last_ver).total_seconds() >= 60:
+        db.execute("UPDATE user_sessions SET last_verified_at = %s WHERE session_id = %s", (now_utc, session_id))
     perms = get_user_permissions(user["role_id"])
 
     return {

@@ -35,14 +35,14 @@ const ACCOUNT_TYPE_OPTIONS: {
   {
     id: "IT_USER",
     label: "IT User",
-    hint: "Assigned to IT department (uses IT Login)",
+    hint: "Assigned to IT department",
     defaultRole: "soc_analyst",
     eligibleRoles: ["soc_analyst", "auditor"],
   },
   {
     id: "OT_USER",
     label: "OT User",
-    hint: "Assigned to OT department (uses OT Login)",
+    hint: "Assigned to OT department",
     defaultRole: "ot_operator",
     eligibleRoles: ["ot_operator", "auditor"],
   },
@@ -61,6 +61,22 @@ const friendlyRole = (role: string) => {
   if (role === "ot_operator") return "OT Operator";
   if (role === "auditor") return "Compliance Auditor";
   return role;
+};
+
+const formatLastLogin = (rawTimestamp?: string | null): string => {
+  if (!rawTimestamp) return "Never";
+  const trimmed = rawTimestamp.trim();
+  if (!trimmed) return "Never";
+  const hasTimezone = /(?:Z|[+-]\d{2}:\d{2})$/i.test(trimmed);
+  const parsed = new Date(hasTimezone ? trimmed : `${trimmed}Z`);
+  if (Number.isNaN(parsed.getTime())) return "Never";
+  return parsed.toLocaleString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 };
 
 export default function IamSection({ token, currentUser }: IamSectionProps) {
@@ -86,12 +102,17 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
   const [password, setPassword] = useState("");
 
   const [activeTab, setActiveTab] = useState<"users" | "roles" | "history">("users");
+  const [loadingIam, setLoadingIam] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const loadIamData = async () => {
-    if (!canViewIam) return;
+    if (!canViewIam) {
+      setLoadingIam(false);
+      return;
+    }
+    setLoadingIam(true);
     try {
       const [u, r, p, s, a] = await Promise.all([
         apiRequest<UserSummary[]>("/api/iam/users", {}, token),
@@ -107,6 +128,8 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
       setAuditLogs(a);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load user directory.");
+    } finally {
+      setLoadingIam(false);
     }
   };
 
@@ -503,7 +526,26 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {users.map((u) => {
+                {loadingIam && users.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={canManageUsers ? 6 : 5}
+                      className="py-8 px-4 text-center text-xs text-slate-400"
+                    >
+                      Loading IAM accounts...
+                    </td>
+                  </tr>
+                ) : users.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={canManageUsers ? 6 : 5}
+                      className="py-8 px-4 text-center text-xs text-slate-400"
+                    >
+                      No user accounts found.
+                    </td>
+                  </tr>
+                ) : (
+                  users.map((u) => {
                   const isSelf = u.user_id === currentUser.user_id;
                   const domainLabel =
                     u.role_name === "admin"
@@ -539,7 +581,7 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
                         />
                       </td>
                       <td className="py-3 px-4 font-mono text-slate-400 tabular-nums">
-                        {u.last_login_at ? new Date(u.last_login_at).toLocaleString() : "Never"}
+                        {formatLastLogin(u.last_login_at)}
                       </td>
                       {canManageUsers && (
                         <td className="py-3 px-4 text-right">
@@ -562,7 +604,8 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
                       )}
                     </tr>
                   );
-                })}
+                })
+                )}
               </tbody>
             </table>
           </div>
@@ -626,7 +669,7 @@ export default function IamSection({ token, currentUser }: IamSectionProps) {
                 >
                   <div>
                     <div className="font-medium text-slate-100">
-                      {s.username} · {s.network_zone === "OT_CONTROL_NET" ? "OT Login" : "IT Login"}
+                      {s.username} · {s.network_zone}
                     </div>
                     <div className="text-slate-400 tabular-nums">
                       Issued {new Date(s.issued_at).toLocaleString()}

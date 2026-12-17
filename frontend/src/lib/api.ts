@@ -27,25 +27,60 @@ export class ApiError extends Error {
   }
 }
 
+export interface ApiRequestOptions extends RequestInit {
+  timeoutMs?: number;
+}
+
+function defaultTimeoutForPath(path: string): number {
+  if (
+    path.includes("/api/detection/upload-csv") ||
+    path.includes("/api/detection/analyze") ||
+    path.includes("/api/monitoring/simulate-stream") ||
+    path.includes("/api/monitoring/adaptive-update")
+  ) {
+    return 90_000;
+  }
+  return 25_000;
+}
+
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit = {},
+  options: ApiRequestOptions = {},
   token?: string | null
 ): Promise<T> {
   const apiBase = resolveApiBase();
-  const headers = new Headers(options.headers || {});
+  const { timeoutMs, ...fetchOptions } = options;
+  const headers = new Headers(fetchOptions.headers || {});
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }
-  if (!(options.body instanceof FormData) && !headers.has("Content-Type")) {
+  if (!(fetchOptions.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
-  const res = await fetch(`${apiBase}${path}`, {
-    ...options,
-    headers,
-    cache: "no-store",
-  });
+  const controller = new AbortController();
+  const effectiveTimeout = timeoutMs ?? defaultTimeoutForPath(path);
+  const timer = setTimeout(() => controller.abort(), effectiveTimeout);
+
+  let res: Response;
+  try {
+    res = await fetch(`${apiBase}${path}`, {
+      ...fetchOptions,
+      headers,
+      cache: "no-store",
+      signal: fetchOptions.signal ?? controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new ApiError("Server request timed out. Please try again.", 408);
+    }
+    throw new ApiError(
+      err instanceof Error ? err.message : "Unable to reach the backend server.",
+      503
+    );
+  } finally {
+    clearTimeout(timer);
+  }
 
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;
