@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { Activity, Clock, Gauge, Play, ShieldCheck } from "lucide-react";
+import React, { useCallback, useEffect, useState } from "react";
+import { Activity, Clock, Gauge, Play, RefreshCw, ShieldCheck } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { MonitoringRunResponse, UserProfile } from "@/lib/types";
 import {
@@ -16,6 +16,7 @@ import {
 interface MonitoringSectionProps {
   token: string;
   user: UserProfile;
+  isActive?: boolean;
 }
 
 interface MonitoringHistoryPayload {
@@ -39,7 +40,7 @@ interface MonitoringHistoryPayload {
   demarcation_notice: string;
 }
 
-export default function MonitoringSection({ token, user }: MonitoringSectionProps) {
+export default function MonitoringSection({ token, user, isActive = true }: MonitoringSectionProps) {
   const canSimulate = user.permissions.includes("monitoring:simulate");
 
   const [domain, setDomain] = useState<"IT" | "OT">("IT");
@@ -50,12 +51,14 @@ export default function MonitoringSection({ token, user }: MonitoringSectionProp
 
   const [history, setHistory] = useState<MonitoringHistoryPayload | null>(null);
   const [latestCompletedRun, setLatestCompletedRun] = useState<MonitoringRunResponse | null>(null);
+  const [loadingHistory, setLoadingHistory] = useState(false);
   const [simulating, setSimulating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   // Load persisted monitoring state ONLY — never auto-runs any simulation
-  const fetchHistory = async () => {
+  const fetchHistory = useCallback(async () => {
+    setLoadingHistory(true);
     try {
       const res = await apiRequest<MonitoringHistoryPayload>("/api/monitoring/history?limit=25", {}, token);
       setHistory(res);
@@ -64,12 +67,16 @@ export default function MonitoringSection({ token, user }: MonitoringSectionProp
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load monitoring history.");
+    } finally {
+      setLoadingHistory(false);
     }
-  };
+  }, [token]);
 
   useEffect(() => {
-    fetchHistory();
-  }, [token]);
+    if (isActive) {
+      void fetchHistory();
+    }
+  }, [isActive, fetchHistory]);
 
   const handleDomainSelect = (d: "IT" | "OT") => {
     setDomain(d);
@@ -156,6 +163,16 @@ export default function MonitoringSection({ token, user }: MonitoringSectionProp
         eyebrow="Objective 02 · Continuous Drift Tracking"
         title="Adaptive Monitoring"
         description="Inspect persisted monitoring runs, Population Stability Index (PSI) feature drift, and sub-window anomaly behaviour across IT and OT streams."
+        rightSlot={
+          <button
+            type="button"
+            onClick={() => void fetchHistory()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#090d16] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-blue-500/60 hover:text-white transition-colors"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loadingHistory ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
+        }
       />
 
       {error && (

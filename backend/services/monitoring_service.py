@@ -27,16 +27,241 @@ from src.pipelines.train_ot_ton_iot import DEVICE_ENCODERS, META_COLS
 def _compute_psi(expected: np.ndarray, actual: np.ndarray, bins: int = 10) -> float:
     """Computes Population Stability Index (PSI) between baseline and incoming distributions."""
     eps = 1e-6
-    quantiles = np.linspace(0, 100, bins + 1)
-    edges = np.unique(np.percentile(expected, quantiles))
-    if len(edges) < 3:
+    exp = np.asarray(expected, dtype=np.float64)
+    act = np.asarray(actual, dtype=np.float64)
+    exp = exp[np.isfinite(exp)]
+    act = act[np.isfinite(act)]
+    if len(exp) == 0 or len(act) == 0:
         return 0.0
-    exp_counts, _ = np.histogram(expected, bins=edges)
-    act_counts, _ = np.histogram(actual, bins=edges)
-    exp_pct = np.maximum(exp_counts / max(len(expected), 1), eps)
-    act_pct = np.maximum(act_counts / max(len(actual), 1), eps)
+
+    unique_exp = np.unique(exp)
+    if len(unique_exp) <= 10:
+        categories = np.unique(np.concatenate([unique_exp, np.unique(act)]))
+        if len(categories) <= 1:
+            return 0.0
+        exp_pct = np.array([max(np.mean(exp == c), eps) for c in categories], dtype=np.float64)
+        act_pct = np.array([max(np.mean(act == c), eps) for c in categories], dtype=np.float64)
+        psi = float(np.sum((act_pct - exp_pct) * np.log(act_pct / exp_pct)))
+        return round(max(0.0, psi), 4)
+
+    quantiles = np.linspace(0, 100, bins + 1)
+    edges = np.unique(np.percentile(exp, quantiles))
+    if len(edges) < 3:
+        min_v, max_v = float(np.min(exp)), float(np.max(exp))
+        if min_v == max_v:
+            return 0.0 if float(np.min(act)) == min_v and float(np.max(act)) == max_v else round(
+                float((1.0 - eps) * np.log(1.0 / eps)), 4
+            )
+        edges = np.linspace(min_v, max_v, bins + 1)
+
+    bounded_edges = np.concatenate(([-np.inf], edges[1:-1], [np.inf]))
+    exp_counts, _ = np.histogram(exp, bins=bounded_edges)
+    act_counts, _ = np.histogram(act, bins=bounded_edges)
+    exp_pct = np.maximum(exp_counts / len(exp), eps)
+    act_pct = np.maximum(act_counts / len(act), eps)
     psi = float(np.sum((act_pct - exp_pct) * np.log(act_pct / exp_pct)))
     return round(max(0.0, psi), 4)
+
+
+def _build_timeline_points(
+    scores: np.ndarray,
+    threshold: float,
+    probs: Optional[np.ndarray] = None,
+) -> List[Dict[str, Any]]:
+    timeline: List[Dict[str, Any]] = []
+    n = len(scores)
+    if n == 0:
+        return timeline
+    win = max(1, (n + 9) // 10) if n < 100 else max(10, n // 10)
+    for w in range(0, n, win):
+        sl = scores[w : w + win]
+        if probs is not None:
+            pr = probs[w : w + win]
+            atk_rate = round(float(np.mean(pr >= 0.5) * 100.0), 2)
+        else:
+            atk_rate = 0.0
+        timeline.append({
+            "window": f"W{len(timeline)+1}",
+            "mean_anomaly_score": round(float(np.mean(sl)), 5),
+            "anomaly_rate_pct": round(float(np.mean(sl >= threshold) * 100.0), 2),
+            "attack_rate_pct": atk_rate,
+            "threshold": round(float(threshold), 5),
+        })
+    return timeline
+
+
+def _get_cached_reference_bundle(
+    cache_key: str,
+    builder_fn: Any,
+) -> tuple[np.ndarray, np.ndarray]:
+    cached = ml_registry._cache.get(cache_key)
+    if cached is not None:
+        return cached
+    bundle = builder_fn()
+    ml_registry._cache[cache_key] = bundle
+    return bundle
+
+
+def record_uploaded_batch_monitoring(
+    dataset_key: str,
+    domain: str,
+    source_label: str,
+    X_batch: np.ndarray,
+    feature_cols: List[str],
+    scores_batch: np.ndarray,
+    threshold: float,
+    known_attacks: int,
+    unknown_anomalies: int,
+    user_id: Optional[int],
+    username: str,
+    ip_source: str,
+    probs_batch: Optional[np.ndarray] = None,
+    run_mode: str = "UPLOADED_BATCH",
+) -> Optional[Dict[str, Any]]:
+    """
+    Recalculate genuine feature-level and score-level PSI against the dataset's
+    consistent baseline reference distribution and persist to monitoring_runs.
+    """
+    if X_batch is None or len(X_batch) == 0 or len(scores_batch) == 0:
+        return None
+
+    X_ref: Optional[np.ndarray] = None
+    scores_ref: Optional[np.ndarray] = None
+
+    if dataset_key == "unsw_nb15":
+        def _build_unsw_ref() -> tuple[np.ndarray, np.ndarray]:
+            ae_bundle = ml_registry.get_unsw_autoencoder()
+            df_d5, _, _ = ml_registry.get_unsw_data()
+            df_ref = df_d5[df_d5["label"] == 0].iloc[:5000]
+            X_r = df_ref[feature_cols].to_numpy(dtype=np.float64)
+            if ae_bundle:
+                ae, ae_preproc, _ = ae_bundle
+                with torch.no_grad():
+                    s_r, _ = ae.reconstruction_error(torch.from_numpy(ae_preproc.transform(X_r)))
+            else:
+                s_r = np.zeros(len(X_r), dtype=np.float64)
+            return X_r, s_r
+
+        X_ref, scores_ref = _get_cached_reference_bundle("mon_ref:unsw_nb15", _build_unsw_ref)
+
+    elif dataset_key == "cicids2017":
+        def _build_cic_ref() -> tuple[np.ndarray, np.ndarray]:
+            arts = ml_registry.get_cicids_artifacts()
+            ref_df = ml_registry.get_cicids_sample_df()
+            if ref_df.empty:
+                return np.empty((0, len(feature_cols))), np.empty(0)
+            df_ben = ref_df[ref_df["Label"] == "BENIGN"] if "Label" in ref_df.columns else ref_df
+            if df_ben.empty:
+                df_ben = ref_df
+            X_r = df_ben[feature_cols].apply(pd.to_numeric, errors="coerce").dropna().to_numpy(dtype=np.float64)
+            if len(X_r) > 0 and arts.get("iso_forest") is not None and arts.get("iso_scaler") is not None:
+                s_r = arts["iso_forest"].score_samples(arts["iso_scaler"].transform(X_r))
+            else:
+                s_r = np.zeros(len(X_r), dtype=np.float64)
+            return X_r, s_r
+
+        X_ref, scores_ref = _get_cached_reference_bundle("mon_ref:cicids2017", _build_cic_ref)
+
+    elif dataset_key == "ot_ics":
+        def _build_otics_ref() -> tuple[np.ndarray, np.ndarray]:
+            arts = ml_registry.get_ot_ics_artifacts()
+            df_ics = ml_registry.get_ot_ics_data()
+            df_ben = df_ics[df_ics["malware"] == 0] if "malware" in df_ics.columns else df_ics
+            if df_ben.empty:
+                df_ben = df_ics
+            df_ben = df_ben.iloc[:2000]
+            X_r = df_ben[feature_cols].apply(pd.to_numeric, errors="coerce").dropna().to_numpy(dtype=np.float64)
+            if len(X_r) > 0 and arts.get("rf") is not None:
+                s_r = arts["rf"].predict_proba(X_r)[:, 1]
+            else:
+                s_r = np.zeros(len(X_r), dtype=np.float64)
+            return X_r, s_r
+
+        X_ref, scores_ref = _get_cached_reference_bundle("mon_ref:ot_ics", _build_otics_ref)
+
+    elif dataset_key.startswith("ton_iot_"):
+        device = dataset_key.replace("ton_iot_", "", 1)
+
+        def _build_ton_ref() -> tuple[np.ndarray, np.ndarray]:
+            models = ml_registry.get_ton_iot_models(device)
+            df = ml_registry.get_ton_iot_data(device)
+            n_train = int(len(df) * 0.7)
+            df_base = df.iloc[: min(5000, n_train)].copy()
+            for col, mapping in DEVICE_ENCODERS.get(device, {}).items():
+                if col in df_base.columns:
+                    df_base[col] = df_base[col].astype(str).str.strip().str.lower().map(mapping).fillna(0.0)
+            X_r = df_base[feature_cols].astype(np.float64).to_numpy()
+            if models.get("autoencoder_bundle"):
+                ae, preproc, _ = models["autoencoder_bundle"]
+                with torch.no_grad():
+                    s_r, _ = ae.reconstruction_error(torch.from_numpy(preproc.transform(X_r)))
+            else:
+                s_r = np.zeros(len(X_r), dtype=np.float64)
+            return X_r, s_r
+
+        X_ref, scores_ref = _get_cached_reference_bundle(f"mon_ref:{dataset_key}", _build_ton_ref)
+
+    if X_ref is None or scores_ref is None or len(X_ref) == 0:
+        return None
+
+    n_cols = min(len(feature_cols), X_ref.shape[1], X_batch.shape[1])
+    feat_drifts = [
+        {"feature": feature_cols[i], "psi": _compute_psi(X_ref[:, i], X_batch[:, i])}
+        for i in range(n_cols)
+    ]
+    feat_drifts.sort(key=lambda x: x["psi"], reverse=True)
+
+    score_psi = _compute_psi(scores_ref, scores_batch)
+    drift_status = "HIGH_DRIFT_ALERT" if score_psi >= 0.25 else ("MODERATE_SHIFT" if score_psi >= 0.10 else "NORMAL")
+    mean_score = float(np.mean(scores_batch))
+    timeline = _build_timeline_points(scores_batch, threshold, probs=probs_batch)
+
+    mode_label = "UPLOADED_BATCH" if run_mode == "UPLOADED_BATCH" else "SIMULATED_STREAM"
+    notes = f"PSI recalculated from {domain} analysis ({source_label}, {len(X_batch)} records vs {dataset_key} baseline)."
+    persisted_payload = json.dumps({
+        "note": notes,
+        "feature_drift_top": feat_drifts[:6],
+        "timeline_points": timeline,
+    })
+
+    run_id = db.execute(
+        """
+        INSERT INTO monitoring_runs
+            (run_mode, domain, dataset_name, batch_size, records_processed, known_attacks_count,
+             unknown_anomalies_count, mean_anomaly_score, drift_psi, drift_status, summary_notes, executed_by)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """,
+        (
+            mode_label,
+            domain,
+            dataset_key,
+            len(X_batch),
+            len(X_batch),
+            int(known_attacks),
+            int(unknown_anomalies),
+            round(mean_score, 6),
+            score_psi,
+            drift_status,
+            persisted_payload,
+            user_id,
+        ),
+    )
+
+    log_audit_event(
+        "ADAPTIVE_MONITORING",
+        f"Updated PSI drift (#{run_id}) for {dataset_key} ({source_label})",
+        f"PSI={score_psi}, status={drift_status}, top_feature={feat_drifts[0]['feature'] if feat_drifts else 'N/A'}",
+        "WARNING" if drift_status != "NORMAL" else "SUCCESS",
+        user_id,
+        username,
+        ip_source,
+    )
+    return {
+        "run_id": run_id,
+        "drift_psi": score_psi,
+        "drift_status": drift_status,
+        "feature_drift_top": feat_drifts[:6],
+    }
 
 
 def run_simulated_monitoring_stream(
@@ -88,10 +313,10 @@ def run_simulated_monitoring_stream(
         mean_score = float(np.mean(scores_batch))
         score_psi = _compute_psi(scores_ref, scores_batch)
 
-        feat_drifts = []
-        for i in range(min(10, len(feature_cols))):
-            f_psi = _compute_psi(X_ref_raw[:, i], X_batch_raw[:, i])
-            feat_drifts.append({"feature": feature_cols[i], "psi": f_psi})
+        feat_drifts = [
+            {"feature": feature_cols[i], "psi": _compute_psi(X_ref_raw[:, i], X_batch_raw[:, i])}
+            for i in range(len(feature_cols))
+        ]
         feat_drifts.sort(key=lambda x: x["psi"], reverse=True)
 
         timeline = []

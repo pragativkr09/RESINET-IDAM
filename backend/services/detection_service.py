@@ -224,6 +224,46 @@ def set_effective_threshold(key: str, new_val: float) -> None:
     ADAPTIVE_THRESHOLDS[key] = float(new_val)
 
 
+def _record_monitoring_psi(
+    dataset_key: str,
+    domain: str,
+    source_label: str,
+    X_batch: np.ndarray,
+    feature_cols: List[str],
+    scores_batch: np.ndarray,
+    threshold: float,
+    items: List[Dict[str, Any]],
+    user_id: Optional[int],
+    username: str,
+    ip_source: str,
+    probs_batch: Optional[np.ndarray] = None,
+    is_upload: bool = False,
+) -> None:
+    try:
+        from backend.services.monitoring_service import record_uploaded_batch_monitoring
+
+        known_cnt = sum(1 for x in items if x["detection_category"] == "KNOWN_ATTACK")
+        unknown_cnt = sum(1 for x in items if x["detection_category"] == "UNKNOWN_ANOMALY")
+        record_uploaded_batch_monitoring(
+            dataset_key=dataset_key,
+            domain=domain,
+            source_label=source_label,
+            X_batch=X_batch,
+            feature_cols=feature_cols,
+            scores_batch=scores_batch,
+            threshold=threshold,
+            known_attacks=known_cnt,
+            unknown_anomalies=unknown_cnt,
+            user_id=user_id,
+            username=username,
+            ip_source=ip_source,
+            probs_batch=probs_batch,
+            run_mode="UPLOADED_BATCH" if is_upload else "SIMULATED_STREAM",
+        )
+    except Exception:
+        pass
+
+
 def _safe_json_scalar(val: Any) -> Any:
     if val is None:
         return None
@@ -930,6 +970,21 @@ def _run_unsw_inference(
     _persist_alerts(items, user_id)
     src_note = f"file={filename}" if filename else "sample_partition"
     log_audit_event("IDS_DETECTION", f"UNSW-NB15 hybrid DL scan ({len(items)} flows)", f"{src_note}, threshold={threshold_key}", "SUCCESS", user_id, username, ip_source)
+    _record_monitoring_psi(
+        dataset_key="unsw_nb15",
+        domain="IT",
+        source_label=filename or "UNSW-NB15 Sample",
+        X_batch=X_raw,
+        feature_cols=feature_cols,
+        scores_batch=ae_scores,
+        threshold=eff_tau,
+        items=items,
+        user_id=user_id,
+        username=username,
+        ip_source=ip_source,
+        probs_batch=probs,
+        is_upload=bool(filename),
+    )
 
     return _summarize_results(
         domain="IT",
@@ -1083,6 +1138,21 @@ def analyze_cicids_sample(
     _persist_alerts(items, user_id)
     src_note = f"file={filename}" if filename else "sample_corpus"
     log_audit_event("IDS_DETECTION", f"CIC-IDS2017 dual-track scan ({len(items)} flows)", f"{src_note}, threshold={threshold_key}", "SUCCESS", user_id, username, ip_source)
+    _record_monitoring_psi(
+        dataset_key="cicids2017",
+        domain="IT",
+        source_label=filename or "CIC-IDS2017 Sample",
+        X_batch=X,
+        feature_cols=feature_cols,
+        scores_batch=iso_scores,
+        threshold=tau,
+        items=items,
+        user_id=user_id,
+        username=username,
+        ip_source=ip_source,
+        probs_batch=None,
+        is_upload=bool(filename),
+    )
 
     return _summarize_results(
         domain="IT",
@@ -1202,6 +1272,21 @@ def _run_ot_ics_inference(
     _persist_alerts(items, user_id)
     src_note = f"file={filename}" if filename else "sample_partition"
     log_audit_event("IDS_DETECTION", f"OT-ICS RandomForest inference ({len(items)} flows)", src_note, "SUCCESS", user_id, username, ip_source)
+    _record_monitoring_psi(
+        dataset_key="ot_ics",
+        domain="OT",
+        source_label=filename or "OT-ICS Sample",
+        X_batch=X,
+        feature_cols=feature_cols,
+        scores_batch=probs,
+        threshold=0.5,
+        items=items,
+        user_id=user_id,
+        username=username,
+        ip_source=ip_source,
+        probs_batch=probs,
+        is_upload=bool(filename),
+    )
 
     return _summarize_results(
         domain="OT",
@@ -1359,6 +1444,21 @@ def _run_ton_iot_inference(
     _persist_alerts(items, user_id)
     src_note = f"file={filename}" if filename else "holdout_partition"
     log_audit_event("IDS_DETECTION", f"ToN_IoT '{device}' unsupervised telemetry scan ({len(items)} rows)", f"{src_note}, threshold={threshold_key}", "SUCCESS", user_id, username, ip_source)
+    _record_monitoring_psi(
+        dataset_key=f"ton_iot_{device}",
+        domain="OT",
+        source_label=filename or f"ToN_IoT {device} Sample",
+        X_batch=X_raw,
+        feature_cols=feature_cols,
+        scores_batch=ae_scores,
+        threshold=eff_tau,
+        items=items,
+        user_id=user_id,
+        username=username,
+        ip_source=ip_source,
+        probs_batch=None,
+        is_upload=bool(filename),
+    )
 
     return _summarize_results(
         domain="OT",

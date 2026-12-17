@@ -798,6 +798,11 @@ def test_state_persistence_separated_stats_and_docs():
         assert fetched_up_it.json()["filename"] == "report_check_it.csv"
         assert len(fetched_up_it.json()["results"]) == 6
 
+        mon_after_it = client.get("/api/monitoring/history?limit=5", headers=headers).json()
+        it_top_feats = [f["feature"] for f in mon_after_it["latest_run_detail"]["feature_drift_top"]]
+        assert mon_after_it["latest_run_detail"]["dataset_name"] == "unsw_nb15"
+        assert mon_after_it["latest_run_detail"]["run_mode"] == "UPLOADED_BATCH"
+
         ot_csv = b"temperature,pressure,humidity\n21.0,1.0,55.0\n92.0,9.5,3.0\n"
         up_ot = client.post(
             "/api/detection/upload-csv",
@@ -812,6 +817,14 @@ def test_state_persistence_separated_stats_and_docs():
         assert fetched_up_ot.json()["filename"] == "report_check_ot.csv"
         assert fetched_up_ot.json()["domain"] == "OT"
         assert [r["row_number"] for r in fetched_up_ot.json()["results"]] == [1, 2]
+
+        mon_after_ot = client.get("/api/monitoring/history?limit=5", headers=headers).json()
+        ot_top_feats = [f["feature"] for f in mon_after_ot["latest_run_detail"]["feature_drift_top"]]
+        assert mon_after_ot["latest_run_detail"]["dataset_name"] == "ton_iot_weather"
+        assert mon_after_ot["latest_run_detail"]["run_mode"] == "UPLOADED_BATCH"
+        assert set(ot_top_feats).issubset({"temperature", "pressure", "humidity"})
+        assert ot_top_feats != it_top_feats
+        assert mon_after_ot["latest_run_detail"]["drift_psi"] != mon_after_it["latest_run_detail"]["drift_psi"]
 
         assert client.get("/api/detection/reports/nonexistent-report-id", headers=headers).status_code == 404
 

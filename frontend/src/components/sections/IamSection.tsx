@@ -65,10 +65,10 @@ const friendlyRole = (role: string) => {
 
 const formatLastLogin = (rawTimestamp?: string | null): string => {
   if (!rawTimestamp) return "Never";
-  const trimmed = rawTimestamp.trim();
-  if (!trimmed) return "Never";
-  const hasTimezone = /(?:Z|[+-]\d{2}:\d{2})$/i.test(trimmed);
-  const parsed = new Date(hasTimezone ? trimmed : `${trimmed}Z`);
+  const normalized = rawTimestamp.trim().replace(" ", "T");
+  if (!normalized) return "Never";
+  const hasTimezone = /(?:Z|[+-]\d{2}:\d{2})$/i.test(normalized);
+  const parsed = new Date(hasTimezone ? normalized : `${normalized}Z`);
   if (Number.isNaN(parsed.getTime())) return "Never";
   return parsed.toLocaleString(undefined, {
     year: "numeric",

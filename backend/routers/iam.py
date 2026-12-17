@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -33,10 +33,16 @@ def list_users(auth_ctx: Dict[str, Any] = Depends(require_permission("iam:view")
         SELECT u.user_id, u.username, u.email, u.full_name, u.role_id, r.role_name,
                u.department, u.clearance_level, u.trust_baseline, u.is_active,
                u.failed_login_attempts,
-               COALESCE(
-                   u.last_login_at,
-                   (SELECT MAX(s.issued_at) FROM user_sessions s WHERE s.user_id = u.user_id)
-               ) AS last_login_at,
+               u.last_login_at,
+               (SELECT MAX(s.issued_at) FROM user_sessions s WHERE s.user_id = u.user_id) AS latest_session_at,
+               (
+                   SELECT MAX(a.timestamp)
+                   FROM resinet_audit_logs a
+                   WHERE (a.user_id = u.user_id OR a.username = u.username)
+                     AND a.event_type = 'AUTH_LOGIN'
+                     AND a.status = 'SUCCESS'
+               ) AS latest_audit_login_at,
+               TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW()) AS mysql_tz_offset_sec,
                u.created_at
         FROM users u
         INNER JOIN roles r ON u.role_id = r.role_id
@@ -44,7 +50,26 @@ def list_users(auth_ctx: Dict[str, Any] = Depends(require_permission("iam:view")
         """
     )
     for row in rows:
-        row["last_login_at"] = ensure_utc_datetime(row.get("last_login_at"))
+        raw_last_login = row.get("last_login_at")
+        if raw_last_login is not None:
+            row["last_login_at"] = ensure_utc_datetime(raw_last_login)
+        else:
+            candidates = [
+                c
+                for c in (row.get("latest_session_at"), row.get("latest_audit_login_at"))
+                if c is not None
+            ]
+            if candidates:
+                latest_local = max(candidates)
+                if latest_local.tzinfo is None:
+                    offset_sec = int(row.get("mysql_tz_offset_sec") or 0)
+                    row["last_login_at"] = (latest_local - timedelta(seconds=offset_sec)).replace(
+                        tzinfo=timezone.utc
+                    )
+                else:
+                    row["last_login_at"] = latest_local.astimezone(timezone.utc)
+            else:
+                row["last_login_at"] = None
     return rows
 
 
@@ -63,7 +88,7 @@ def create_user(payload: UserCreateRequest, auth_ctx: Dict[str, Any] = Depends(r
         "trust_baseline": float(user["trust_baseline"]),
         "is_active": bool(user["is_active"]),
         "failed_login_attempts": int(user["failed_login_attempts"]),
-        "last_login_at": user["last_login_at"],
+        "last_login_at": ensure_utc_datetime(user["last_login_at"]),
         "created_at": user["created_at"],
     }
 

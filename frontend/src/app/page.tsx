@@ -119,7 +119,11 @@ export default function HomePage() {
           </div>
           {visitedMonitoring && (
             <div className={activeSection === "monitoring" ? "block" : "hidden"}>
-              <MonitoringSection token={token} user={user} />
+              <MonitoringSection
+                token={token}
+                user={user}
+                isActive={activeSection === "monitoring"}
+              />
             </div>
           )}
           {activeSection === "zero-trust" && <ZeroTrustSection token={token} />}
